@@ -1,7 +1,7 @@
 # CLAUDE.md
 
 Working notes for this project. Read this first; update it at the end of any session
-that changes something here. Last updated 2026-10-23.
+that changes something here. Last updated 2026-11-01.
 
 **Also read [DESIGN.md](DESIGN.md)** and
 [docs/server-brief.md](docs/server-brief.md). This file describes the present.
@@ -1016,6 +1016,8 @@ pull-up/pull-down test that tells a loose wire from a working sensor.
 
 ```
 CLAUDE.md               This file: what exists, and how to work on it.
+README.md               The front page on GitHub, for visitors rather than for
+                        working on it: what the doorbell does and how it is built.
 RUNBOOK.md              Cold start, in order: which terminal, which machine,
                         which command. Assumes everything is already installed.
 DESIGN.md               How the finished system is meant to work. Settled decisions.
