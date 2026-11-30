@@ -67,7 +67,7 @@ flowchart TB
     CAM --> REC & CALL
     REC --> FACES
     BRIDGE <-- "WebSocket: alerts, commands" --> SRV["App server"]
-    UP -- "HTTPS, pre-signed URL" --> R2[("Clip storage")]
+    UP -- "HTTPS, pre-signed URL" --> S3[("Clip storage<br/>Amazon S3")]
     CALL -- "WebRTC" --> LK["LiveKit SFU"]
 ```
 
