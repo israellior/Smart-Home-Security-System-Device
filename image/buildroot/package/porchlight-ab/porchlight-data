@@ -50,6 +50,15 @@ mkdir -p /data/faces
 chown -R porchlight:porchlight /data/faces
 chmod 0750 /data/faces
 
+# This doorbell's identity at AWS IoT Core: a key it makes itself and the
+# certificate the server issued for it (server-bridge.py). The bridge, as
+# porchlight, writes both, so the directory is porchlight's own - and nobody
+# else's, because the key is as secret as the credential beside it. Under
+# /data/porchlight, which root owns, so the bridge could not make it itself.
+mkdir -p /data/porchlight/iot
+chown -R porchlight:porchlight /data/porchlight/iot
+chmod 0700 /data/porchlight/iot
+
 # The system log, so a boot that goes wrong leaves its account behind for the
 # next one to read. journald holds early messages in RAM until
 # systemd-journal-flush moves them to /var/log/journal, and that service is

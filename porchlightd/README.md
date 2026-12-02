@@ -174,10 +174,13 @@ To see the command the recorder will run without running it:
 ## Talking to the app server
 
 `backends.server = "bridge"` is the real link.
-[`pi/server-bridge.py`](../pi/server-bridge.py) holds the WebSocket and the
-daemon exchanges JSON lines with it over pipes — C++ has no WebSocket, and this
-Pi already runs `python3-websocket` for the media script, so the socket lives
-where the library is and the daemon keeps no network dependencies.
+[`pi/server-bridge.py`](../pi/server-bridge.py) holds the connection and the
+daemon exchanges JSON lines with it over pipes — C++ has neither MQTT nor a
+WebSocket, so the connection lives where the libraries are and the daemon keeps
+no network dependencies. The connection is MQTT through AWS IoT Core when the
+doorbell has a certificate, which the bridge asks the server for itself, and
+the signaling WebSocket until then, or as the fallback. See
+[docs/protocol.md](docs/protocol.md).
 
 **Verified on hardware against the live server**: `role: "device"` accepted,
 `motion` and `ring` both delivered from a button press with no hand-typed JSON,
@@ -265,10 +268,13 @@ before starting anything:
 
 That prints the device's name and location straight from the server, and proves
 the credential, the URL and the network in one call without opening a socket.
-**`--probe` is the other half**: it opens the real signaling socket, says hello
-and waits for `hello-ok`. A network can carry the first and drop the second, and
-a proxy that allows HTTPS but not a WebSocket upgrade is otherwise diagnosed as
-"the daemon just sits there".
+**`--probe` is the other half**: it makes the connection the daemon uses, once —
+MQTT to IoT Core as far as the subscription if the doorbell has a certificate,
+otherwise the signaling socket as far as `hello-ok`. A network can carry the
+first and drop the second, and a proxy that allows HTTPS but not a WebSocket
+upgrade, or breaks MQTT's ALPN, is otherwise diagnosed as "the daemon just sits
+there". It takes over a running daemon's connection: on MQTT the bridge is back
+in seconds, on the WebSocket close 4001 stops it.
 
 ```bash
 /usr/local/lib/porchlight/server-bridge.py --url <SERVER_URL>   --device-id porch-1 --credential-file /etc/porchlight/credential --probe
