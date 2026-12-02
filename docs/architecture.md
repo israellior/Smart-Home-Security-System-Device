@@ -20,15 +20,14 @@ records facts.
 
 | | carries | transport | why |
 |---|---|---|---|
-| `BridgeServerLink` | alerts out, viewer requests in | one long-lived connection: MQTT through AWS IoT Core, or the WebSocket | must arrive in under a second, tiny |
+| `BridgeServerLink` | alerts out, viewer requests in | one long-lived connection: MQTT through AWS IoT Core | must arrive in under a second, tiny |
 | `ScriptUploader` | the MP4 | a separate HTTPS request per clip | megabytes, can wait |
 
 On one channel, an upload would delay a doorbell press.
 
 The device holds **exactly one link**, owned by the daemon's bridge: MQTT to
-AWS IoT Core with a certificate the doorbell asked the server for, or the
-WebSocket signed in as `role: "device"` until it has one and as the fallback.
-`webrtc-video.py` has no socket at all — it fetches tokens over HTTP and talks
+AWS IoT Core with a certificate the doorbell asked the server for.
+`webrtc-video.py` has no connection to the server at all — it fetches tokens over HTTP and talks
 to LiveKit directly. Details in [protocol.md](../porchlightd/docs/protocol.md).
 
 ---

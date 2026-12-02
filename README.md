@@ -52,7 +52,7 @@ flowchart TB
     end
 
     subgraph P["Child processes (Python)"]
-        BRIDGE["server-bridge<br/>MQTT · WebSocket"]
+        BRIDGE["server-bridge<br/>MQTT"]
         REC["record-clip<br/>+ person detection"]
         UP["upload-clip"]
         CALL["webrtc-video<br/>live call"]
@@ -68,7 +68,6 @@ flowchart TB
     REC --> FACES
     BRIDGE <-- "MQTT: alerts, commands" --> IOT["AWS IoT Core"]
     IOT <-- "queue in · publish out" --> SRV["App server"]
-    BRIDGE -.->|"WebSocket (fallback)"| SRV
     UP -- "HTTPS, pre-signed URL" --> S3[("Clip storage<br/>Amazon S3")]
     CALL -- "WebRTC" --> LK["LiveKit SFU"]
 ```

@@ -9,45 +9,34 @@ Two channels, because they have different failure modes:
 
 | | carries | transport |
 |---|---|---|
-| `BridgeServerLink` | alerts out, viewer requests in | MQTT through AWS IoT Core, or the signaling WebSocket — `pi/server-bridge.py` holds either |
+| `BridgeServerLink` | alerts out, viewer requests in | MQTT through AWS IoT Core — `pi/server-bridge.py` holds it |
 | `ScriptUploader` | the MP4 | a separate HTTPS request per clip |
 
 An alert must arrive in under a second and is small. A clip is megabytes and can
 wait. Putting them on one channel would let an upload delay a doorbell.
 
-## The role split, and what became of it
+## One connection, and the daemon's bridge holds it
 
-| role | who | what it does |
-|---|---|---|
-| `device` | `porchlightd` | sends alerts, receives viewer requests |
-| ~~`pi`~~ | ~~`webrtc-video.py`~~ | **nothing — the media script has no socket now** |
-| `browser` | a viewer | watches |
+**The device holds exactly one connection to the server: the bridge's MQTT
+connection to AWS IoT Core.** The certificate it was made with says which
+doorbell it is, and IoT Core's policy lets it use that doorbell's own topics and
+nothing else, so there are no roles and no sign-in message. `webrtc-video.py`
+has no connection to us at all: it POSTs for its LiveKit tokens with the device
+credential and negotiates with LiveKit directly.
 
-**The device holds exactly one socket, and the daemon holds it.** When the call
-moved to LiveKit, `webrtc-video.py` stopped exchanging SDP with anybody: it
-POSTs for a token with the device credential and negotiates with LiveKit
-directly. So the `pi` role has no client on this device any more, and the trap
-the rest of this section described — a reconnecting daemon claiming `'pi'` and
-silently closing the media script's socket — can no longer happen because there
-is no second socket to close.
-
-It is still worth the server keeping the roles apart. **Only `device` may send
-events**, and from any other role they are *silently ignored*; silence is also
-how the server signals a transient failure, so a misconfigured role means
-retrying forever and never succeeding. That is the same failure it always was.
-
-`pi/server-bridge.py` sends `'device'`, which is the only `hello` this device
-sends at all. On MQTT there are no roles: the certificate a connection was made
-with says which doorbell it is, and IoT Core's policy lets it use that
-doorbell's own topics and nothing else.
+Before release-24 (2026-12-02) the link was the app server's signaling
+WebSocket, signed in as `role: "device"` with the credential. Release-24 moved
+it to MQTT and kept the WebSocket as a fallback; release-25 removed it. The
+server now refuses a doorbell's hello there with close code 1008 — the way in
+has moved, the credential is fine — so a card from before release-24 has no
+link at all, and is brought up to date by hand (`rauc install`) or re-flashed.
 
 ## The credential
 
 Written onto the card when the device is built. There is no enrolment call and
 no way to read it back, so a lost credential means the device is re-minted and
 re-flashed. The device only ever reads it — as `Authorization: Bearer` on HTTP,
-including the request for its IoT Core certificate, and as `token` in the
-WebSocket's `hello`.
+including the request for its IoT Core certificate.
 
 The device is never told who owns it and does not need to know. It reports; the
 server decides who hears about it.
@@ -65,24 +54,14 @@ the same reason: a bridge that exits on a missing credential exits instantly,
 every time, and a restart loop over that is a busy CPU and a log that says
 nothing.
 
-## Two ways to the server
+## MQTT through AWS IoT Core
 
-The bridge has two, while doorbells move from the WebSocket to MQTT:
-
-| | when | who it is |
-|---|---|---|
-| MQTT 5 to AWS IoT Core | the doorbell has a certificate in `/etc/porchlight/iot` | the certificate |
-| the signaling WebSocket | it has none yet, or MQTT has not connected for ten minutes | the credential, in `hello` |
-
-The messages are the same JSON either way. On MQTT the type is in the topic as
-well as in the body, and the topic is what counts:
+The type is in the topic as well as in the body, and the topic is what counts:
 
 ```
 porchlight/<deviceId>/up/<type>     doorbell → server: event, hello, link, update-status, wifi-*, faces-status
 porchlight/<deviceId>/down/<type>   server → doorbell: event-ack, viewer-requested, update, wifi-*, faces-sync, removed
 ```
-
-### MQTT
 
 - **Port 443, with the ALPN name `x-amzn-mqtt-ca`**, not 8883: to a firewall it
   is the HTTPS the doorbell already makes. IoT Core's certificate is checked
@@ -97,8 +76,8 @@ porchlight/<deviceId>/down/<type>   server → doorbell: event-ack, viewer-reque
   not from anything the doorbell says.
 - **Subscribe, then hello.** The hello can make the server send the list of
   people at once, and on a first connection an answer that raced the
-  subscription would be lost. The MQTT hello has no token, role or deviceId —
-  only what the device runs and can do, as on the WebSocket.
+  subscription would be lost. The hello has no token, role or deviceId — only
+  what the device runs and can do.
 - **QoS 1 both ways**, except `link`, at QoS 0: a lost reading is replaced by
   the next. QoS 1 can deliver twice, so the bridge makes a repeat harmless: an
   `event-ack` passes once (see Alerts), an `update` to the version already
@@ -136,75 +115,44 @@ The files are `private.key`, `certificate.pem` and `endpoint` in
 `/etc/porchlight/iot` — on `/data` through the link, so an update keeps them,
 in a directory `porchlight-data` makes the `porchlight` user's own, 0700.
 
+**Without a certificate there is no link at all**, so a doorbell that has none
+asks at every attempt, with the ordinary backoff, held only to the server's 429.
+
 **A certificate that stops working does not say so.** IoT Core refuses it in the
 TLS handshake, and the connection drops before any CONNACK. After three of those
 in a row, or one "not authorized", the bridge asks for a new certificate — at
 most once in fifteen minutes — and the server's answer decides: a new
 certificate, or 401 because the credential itself is gone.
 
-### Which one, and when
-
-- **No certificate:** the bridge asks for one at start, then connects over MQTT.
-  If the server cannot be asked, the WebSocket meanwhile.
-- **MQTT that has not connected for ten minutes gives way to the WebSocket**,
-  and is tried again after thirty. A doorbell that cannot be reached cannot be
-  sent the update that would fix it, and RAUC would not roll back for this,
-  because the daemon is still steady.
-- **A working WebSocket is left for MQTT** once a certificate is ready and MQTT
-  is due, looked at every five minutes.
-- The fallback goes when the server's WebSocket does.
-
 ## Connecting for the first time
 
 Three questions, in the order they fail, each isolating a different half. In
-any other order a socket that will not open is indistinguishable from a
+any other order a connection that will not open is indistinguishable from a
 credential that is refused:
 
 ```bash
 server-bridge.py --url URL --device-id ID --credential-file F --check
+server-bridge.py --url URL --device-id ID --credential-file F --iot-certificate   # if it has none
 server-bridge.py --url URL --device-id ID --credential-file F --probe
 webrtc-video.py  --url URL --device-id ID --credential-file F --check
 ```
 
 `--check` is one HTTPS request against `/api/devices/<id>/self`: it proves the
-credential, the URL and the route, and touches no socket. `--probe` makes the
-connection the daemon actually depends on, once: MQTT to IoT Core as far as the
-subscription when the doorbell has a certificate, otherwise the signaling
-socket as far as `hello-ok`. **A network can carry the first and drop the
-second** — a proxy that allows HTTPS and not a WebSocket upgrade, or one that
-opens TLS and breaks MQTT's ALPN, is otherwise diagnosed as "the daemon just
-sits there". The third proves the two LiveKit token endpoints with no camera
-involved. `--iot-certificate` asks for a certificate now, as the bridge would
-at start.
+credential, the URL and the route, and touches no MQTT. `--probe` makes the
+connection the daemon actually depends on, once, as far as the subscription,
+and needs a certificate — `--iot-certificate` asks for one, as the bridge would
+at start. **A network can carry the first and drop the second** — a proxy that
+opens TLS and breaks MQTT's ALPN on port 443 is otherwise diagnosed as "the
+daemon just sits there". The last proves the two LiveKit token endpoints with
+no camera involved.
 
-**`--probe` takes over a running daemon's connection** — IoT Core and the server
-each allow one per doorbell. On MQTT the bridge is back within seconds; on the
-WebSocket, close 4001 stops it until it is restarted.
+**`--probe` takes over a running daemon's connection** — IoT Core allows one
+per doorbell. The bridge is back within seconds.
 
-`pi/provision.sh` runs all three at the end of an install and refuses to enable
-the unit until the first two pass.
+`pi/provision.sh` runs them at the end of an install and refuses to enable the
+unit until the first two pass.
 
 ## When the link ends
-
-### The WebSocket's close codes
-
-| code | meaning | what the device does |
-|---|---|---|
-| 4001 | replaced by another connection of your role | stop; looping would fight a duplicate |
-| 4002 | credential rejected | **permanent** — stop, log loudly, re-mint |
-| 4003 | no hello within 10 s | our bug; reconnect |
-| 1013 | transient server failure | reconnect with backoff |
-| other | — | reconnect with backoff and jitter |
-
-The server pings at the protocol level every 30 s and drops anything that
-missed the previous one. The library answers those automatically **from inside
-its read loop**, so nothing else may block that loop — if it does, the symptom
-is a flaky network rather than a stuck reader.
-
-The bridge pings the other way every 20 s with a 10 s timeout, so it notices a
-dead link before the server does.
-
-### MQTT
 
 | what happened | what the bridge does |
 |---|---|
@@ -215,10 +163,12 @@ dead link before the server does.
 | taken over by another connection as this doorbell | reconnects, like any drop — see below |
 | anything else | reconnects with backoff and jitter |
 
-MQTT's CONNACK and SUBACK are held to the same ten seconds as the WebSocket's
-hello, for the same reason.
+**An unanswered connection is its own failure.** IoT Core has ten seconds to
+answer with CONNACK and then SUBACK, or the bridge starts again: an open TCP
+connection that nothing is reading looks exactly like a working one, and
+without this the daemon waits on it forever.
 
-### Backoff, on either link
+### Backoff
 
 **Reconnecting waits one second, doubling to sixty, times a random 0.5–1.5**, so
 a street's power cut does not come back in the same second. **The wait goes
@@ -233,34 +183,28 @@ It is decided by time rather than by the reason code because **paho 2.1.0, the
 image's, cannot read IoT Core's "session taken over"**: it parses a
 DISCONNECT's reason only from a packet longer than two bytes, and IoT Core's is
 one or two, so paho reports a normal disconnection. Being taken over is
-therefore not fatal on MQTT, unlike close 4001 — which also means a `--probe`
-by hand costs a working doorbell a second rather than a site visit.
+therefore not fatal — which also means a `--probe` by hand costs a working
+doorbell a second rather than a site visit.
 
 ### What stops the device
 
-**4001, 4002, `credential-rejected` and `removed` stop the device until a person
-arrives.** All set the LED to the fault pattern — lit with two short gaps, the exact negative of the ordinary
-offline blink — because the difference between them and a flat router is whether
-waiting helps. That makes the codes load-bearing on the server side too:
-anything transient must be 1013, never 4002, or a doorbell needs a site visit
-to come back. See [app-server-changes.md](../../docs/app-server-changes.md).
-
-**A hello that is never answered is its own failure.** The server closes a
-socket that has not said hello within ten seconds; the bridge closes one whose
-hello has not been answered within ten. An open TCP connection that nothing is
-reading looks exactly like a working one, and without the second rule the
-daemon waits on it forever.
+**`credential-rejected` and `removed` stop the device until a person arrives.**
+Both set the LED to the fault pattern — lit with two short gaps, the exact
+negative of the ordinary offline blink — because the difference between them and
+a flat router is whether waiting helps. That makes the server's answers
+load-bearing: the certificate endpoint may answer 401 only when the credential
+is truly gone, and anything transient must be a 5xx, or a doorbell needs a site
+visit to come back.
 
 **The bridge is restarted with a backoff**, `server.restart_backoff_*`, two
-seconds doubling to sixty and reset by the bridge's `online` — `hello-ok`, or
-MQTT's SUBACK.
+seconds doubling to sixty and reset by the bridge's `online` — MQTT's SUBACK.
 The bridge reconnects by itself, so it exiting never means the network went
 away — it means the bridge could not run, and that class of fault recurs
 instantly.
 
 ## Alerts
 
-Device to server, on the WebSocket or on `up/event`:
+Device to server, on `up/event`:
 
 ```json
 {
@@ -288,7 +232,7 @@ retry would fail the same way forever. A missing ack is the retryable case.
 
 **The bridge passes the daemon only the ack for the alert in flight, and only
 once.** The daemon sends one alert at a time but does not check which alert an
-ack is for, and over MQTT a late one is ordinary: QoS 1 can deliver twice, and
+ack is for, and a late one is ordinary: QoS 1 can deliver twice, and
 an ack sent while the doorbell was away waits in the session. Dropping it is
 safe — an alert never acknowledged is sent again, and acknowledged again.
 
@@ -316,11 +260,11 @@ Server to device, unchanged in spirit from today's `request-offer`:
 { "type": "viewer-requested", "peer": 7 }
 ```
 
-On MQTT it is `down/viewer-requested`, and lives thirty seconds: a doorbell
+It arrives on `down/viewer-requested`, and lives thirty seconds: a doorbell
 reconnecting when Watch is pressed still gets it if it is back in time.
 
 The daemon does not answer this at all, and there is nothing it could answer
-with: there is no offer here and no SDP anywhere on this socket.
+with: there is no offer here and no SDP anywhere on this link.
 
 It stops any recording — the camera and the sound card go to one process at a
 time, and the recorder has both — and once the recorder has flushed its EOS it
@@ -329,7 +273,7 @@ room. `peer` is never passed on; the script joins a room, not a peer. It is
 kept only so the daemon can tell the core which viewer a `CallEnded` belongs
 to.
 
-**Nothing comes back on this socket when the call ends.** The script is the
+**Nothing comes back on this link when the call ends.** The script is the
 half that can see who is in the room, so it decides when the call is over and
 exits; the daemon learns that from a pidfd. A second `viewer-requested` while
 a call is running is nothing to act on — the Pi publishes one stream and
