@@ -21,15 +21,23 @@ config BR2_PACKAGE_PORCHLIGHT_BOOT
 	select BR2_PACKAGE_PYTHON_GPIOD
 	# NetworkManager's shared mode runs it to hand the phone an address.
 	select BR2_PACKAGE_DNSMASQ
-	# server-bridge.py's WebSocket to the app server.
+	# server-bridge.py's WebSocket to the app server - until the last
+	# doorbell is on IoT Core, and as its fallback meanwhile.
 	select BR2_PACKAGE_PYTHON_WEBSOCKET_CLIENT
+	# server-bridge.py's MQTT to AWS IoT Core.
+	select BR2_PACKAGE_PYTHON_PAHO_MQTT
+	# server-bridge.py makes the doorbell's own IoT Core key, and a signing
+	# request for it, with the openssl command: Python's ssl module can use
+	# a key but cannot make one.
+	select BR2_PACKAGE_LIBOPENSSL_BIN
 	help
 	  The device's Python programs that need nothing but Python:
 	  porchlight-firstboot.py turns a flashed card into a particular
 	  doorbell from the birth certificate on the boot partition,
 	  porchlight-setup.py gets it onto a network, raising its own
 	  access point for a phone when it has none, and server-bridge.py
-	  is porchlightd's WebSocket to the app server.
+	  is porchlightd's link to the app server: MQTT through AWS IoT
+	  Core, or the signaling WebSocket.
 
 comment "porchlight-boot needs systemd, NetworkManager and porchlightd"
 	depends on !BR2_INIT_SYSTEMD || !BR2_PACKAGE_NETWORK_MANAGER || \

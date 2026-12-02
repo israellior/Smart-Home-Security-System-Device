@@ -229,7 +229,8 @@ void BridgeServerLink::handle_line(const std::string& line) {
     fault_reported_ = false;
     // A connection that actually worked is the only evidence that whatever was
     // wrong has stopped being wrong, so it is the only thing that resets the
-    // wait. The bridge resets its own reconnect delay on the same event.
+    // wait. The bridge's own reconnect delay is stricter: it resets only once a
+    // connection has lasted a minute (STABLE_AFTER in server-bridge.py).
     restart_backoff_.reset();
     restart_timer_.disarm();
     log(Level::Info, "server", "connected");

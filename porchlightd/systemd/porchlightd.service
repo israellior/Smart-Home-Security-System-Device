@@ -46,6 +46,17 @@ StateDirectoryMode=0750
 # children of the daemon and inherit it.
 Environment=GST_REGISTRY=/var/lib/porchlight/gst-registry.bin
 
+# Warm up, once, after the daemon is running, so the first recording after a
+# boot starts as fast as every other one. Without it that recording builds
+# the plugin list above - /var is a tmpfs, so it is gone at every boot - and
+# reads the inference runtime and the face models off the SD card: on
+# porch-2, 2026-10-24, the face models were ready 2.25 s into the first ring
+# against 0.77 s after this, and a ring holds its alert only 4 s for a name.
+# The daemon is already answering the button while it runs. Every step is
+# best effort: a device without detection, or a Raspberry Pi OS one whose
+# runtime is in a venv, starts exactly as it did.
+ExecStartPost=-/bin/sh -c 'gst-inspect-1.0 fakesink >/dev/null 2>&1; python3 -c "import numpy, ai_edge_litert.interpreter" >/dev/null 2>&1; cat /usr/local/share/porchlight/*.tflite >/dev/null 2>&1; exit 0'
+
 StandardOutput=journal
 StandardError=journal
 

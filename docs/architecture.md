@@ -13,21 +13,23 @@ one is the implementation.
 
 **1. The app server moves JSON and nothing else.** It never carries a video
 frame — LiveKit copies the stream out. It never carries a clip byte — the Pi
-PUTs straight to R2 under a pre-signed URL. The server mints credentials and
+PUTs straight to the bucket (Amazon S3) under a pre-signed URL. The server mints credentials and
 records facts.
 
 **2. Two channels, because they fail differently.**
 
 | | carries | transport | why |
 |---|---|---|---|
-| `BridgeServerLink` | alerts out, viewer requests in | one long-lived WebSocket | must arrive in under a second, tiny |
+| `BridgeServerLink` | alerts out, viewer requests in | one long-lived connection: MQTT through AWS IoT Core, or the WebSocket | must arrive in under a second, tiny |
 | `ScriptUploader` | the MP4 | a separate HTTPS request per clip | megabytes, can wait |
 
 On one channel, an upload would delay a doorbell press.
 
-The device holds **exactly one socket**, owned by the daemon, signed in as
-`role: "device"`. `webrtc-video.py` has no socket at all — it fetches tokens
-over HTTP and talks to LiveKit directly.
+The device holds **exactly one link**, owned by the daemon's bridge: MQTT to
+AWS IoT Core with a certificate the doorbell asked the server for, or the
+WebSocket signed in as `role: "device"` until it has one and as the fallback.
+`webrtc-video.py` has no socket at all — it fetches tokens over HTTP and talks
+to LiveKit directly. Details in [protocol.md](../porchlightd/docs/protocol.md).
 
 ---
 
@@ -152,7 +154,7 @@ without them the capture thread does the encoding and the card overruns.
 1. POST /api/clips/<eventId>/upload-url     Bearer <device credential>, { bytes }
       → { url, method: PUT, headers, expiresAt }     signed, 900 s, for exactly `bytes`
 
-2. PUT <url>                                → straight to R2; the server sees nothing
+2. PUT <url>                                → straight to S3; the server sees nothing
 
 3. POST /api/clips/<eventId>/confirm        Bearer <device credential>
       → { deviceId, kind, at, durationMs, partial, bytes }
@@ -177,7 +179,7 @@ The spool is capped (512 MB) so a long outage cannot fill the card.
 
 ### Playback
 
-The server returns a **signed R2 GET URL** (900 s), which goes straight into
+The server returns a **signed S3 GET URL** (900 s), which goes straight into
 `<video src={clip.url}>`. The bytes never touch the app server in either
 direction — the same rule as live media.
 

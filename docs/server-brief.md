@@ -70,8 +70,39 @@ second and is tiny; a clip is megabytes and can wait.
 
 | | carries | transport |
 |---|---|---|
-| ServerLink | alerts out, viewer requests in | the signaling WebSocket |
+| ServerLink | alerts out, viewer requests in | MQTT through AWS IoT Core, or the signaling WebSocket |
 | ClipUploader | the MP4 | a separate HTTPS request per clip |
+
+### Two ways to you: MQTT through AWS IoT Core, and the WebSocket
+
+**Every message below is the same JSON on either.** Where a section says "on
+the WebSocket", the doorbell with an IoT Core certificate sends it on
+`porchlight/<deviceId>/up/<type>` and listens on
+`porchlight/<deviceId>/down/<type>` — the topic, not the body, says what it is
+and which doorbell it came from. The WebSocket is what a doorbell uses until it
+has a certificate, and its fallback when MQTT has not connected for ten
+minutes. What the device relies on you for, on MQTT:
+
+- **`POST /api/devices/<deviceId>/iot-certificate`**, with the credential as
+  Bearer and `{ "csr": "<PEM>" }`: `200 {certificate, endpoint}`; `401` only
+  when the credential is truly gone, because the doorbell treats it as
+  permanent; `429` with `Retry-After` when one was issued in the last ten
+  minutes. One live certificate per doorbell, retired when it is deleted or
+  re-minted.
+- **The MQTT hello has no token, role or deviceId** — the certificate already
+  said who it is. The rest of it is the WebSocket's hello.
+- **An expiry on every command**, because the session holds them while the
+  doorbell is away: a `viewer-requested` delivered three minutes late starts a
+  call nobody is waiting for.
+- **`faces-sync` in parts**, one person per message,
+  `{revision, part, parts, people: [one]}`: a whole list can pass MQTT's 128 KB.
+- **`removed`** when the doorbell is deleted, so it stops and lights its fault
+  pattern rather than retrying forever.
+- **Presence from IoT Core's connect and disconnect events**, not from anything
+  the doorbell says.
+
+The device side of all of it is in
+[porchlightd/docs/protocol.md](../porchlightd/docs/protocol.md).
 
 ### Alerts — device to server, on the WebSocket
 
@@ -427,9 +458,10 @@ built.
 
 ## The roles, and a trap that has now closed
 
-**The device holds exactly one socket, and `porchlightd` holds it**, as
-`role: 'device'`: one per `deviceId`, replacing its own predecessor, never a
-signaling target for an offer.
+**The device holds exactly one link, and `porchlightd`'s bridge holds it** — on
+the WebSocket as `role: 'device'`: one per `deviceId`, replacing its own
+predecessor, never a signaling target for an offer. On MQTT there are no roles;
+the certificate is the identity.
 
 The earlier issue of this brief warned that giving the daemon `'pi'` would kick
 the media script off its socket on every reconnect. That cannot happen any

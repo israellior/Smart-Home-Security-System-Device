@@ -6,7 +6,8 @@ card image running systemd and NetworkManager - the two things the doorbell's
 own programs assume, because they were written for Raspberry Pi OS - with Wi-Fi,
 an SSH server, the two programs that run first at every boot
 (`porchlight-firstboot.py`, `porchlight-setup.py`), and `porchlightd` running
-as a service with its WebSocket bridge, the WM8960 chime, the recorder and
+as a service with its bridge to the app server (MQTT through AWS IoT Core, or
+the WebSocket), the WM8960 chime, the recorder and
 uploader on the Camera Module 3, and the live call through LiveKit - the
 whole doorbell, on an image built from this repo.
 
@@ -513,7 +514,9 @@ package/porchlight-boot/
                         firstboot, setup and server-bridge.py from ../../pi,
                         and the two boot units, which preset-all enables.
                         Selects Python with ssl, python-gpiod,
-                        python-websocket-client, dnsmasq and ca-certificates.
+                        python-websocket-client, python-paho-mqtt, the openssl
+                        command (the bridge makes its IoT Core key with it),
+                        dnsmasq and ca-certificates.
 package/porchlight-recorder/
                         record-clip.py and upload-clip.py, and the GStreamer
                         and libcamera pieces a clip needs.
