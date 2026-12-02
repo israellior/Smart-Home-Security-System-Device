@@ -70,18 +70,18 @@ second and is tiny; a clip is megabytes and can wait.
 
 | | carries | transport |
 |---|---|---|
-| ServerLink | alerts out, viewer requests in | MQTT through AWS IoT Core, or the signaling WebSocket |
+| ServerLink | alerts out, viewer requests in | MQTT through AWS IoT Core |
 | ClipUploader | the MP4 | a separate HTTPS request per clip |
 
-### Two ways to you: MQTT through AWS IoT Core, and the WebSocket
+### The way to you: MQTT through AWS IoT Core
 
-**Every message below is the same JSON on either.** Where a section says "on
-the WebSocket", the doorbell with an IoT Core certificate sends it on
-`porchlight/<deviceId>/up/<type>` and listens on
-`porchlight/<deviceId>/down/<type>` — the topic, not the body, says what it is
-and which doorbell it came from. The WebSocket is what a doorbell uses until it
-has a certificate, and its fallback when MQTT has not connected for ten
-minutes. What the device relies on you for, on MQTT:
+**Every message below is the JSON the doorbell sends on
+`porchlight/<deviceId>/up/<type>`, or listens for on
+`porchlight/<deviceId>/down/<type>`** — the topic, not the body, says what it
+is and which doorbell it came from. Where a section says "on the WebSocket",
+that is where it went until release-24; since release-25 the doorbell has no
+WebSocket to you at all, and a doorbell's hello there should be refused with
+1008, not 4002. What the device relies on you for:
 
 - **`POST /api/devices/<deviceId>/iot-certificate`**, with the credential as
   Bearer and `{ "csr": "<PEM>" }`: `200 {certificate, endpoint}`; `401` only

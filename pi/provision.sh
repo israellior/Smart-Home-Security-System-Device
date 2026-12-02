@@ -121,6 +121,16 @@ as_root() {
   fi
 }
 
+# As the user the unit runs as, and at once - not through run(): for the
+# proofs, which must also prove that user can read what it needs.
+as_service() {
+  if [ "$(id -u)" -eq 0 ]; then
+    runuser -u "$SERVICE_USER" -- "$@"
+  else
+    sudo -u "$SERVICE_USER" "$@"
+  fi
+}
+
 # ---------------------------------------------------------------- the machine
 
 head2 "This machine"
@@ -178,7 +188,8 @@ gstreamer1.0-libcamera
 rpicam-apps
 python3-gi
 python3-gst-1.0
-python3-websocket
+python3-paho-mqtt
+openssl
 python3-venv
 libgpiod-dev
 cmake
@@ -245,6 +256,15 @@ for directory in "$ETC" "$LIB" "$SHARE" "$SPOOL"; do
   fi
 done
 as_root chown "$SERVICE_USER" "$SPOOL"
+
+# The doorbell's IoT Core key and certificate. The bridge, as the service user,
+# makes the key and keeps the certificate here, and the key is as secret as the
+# credential beside it.
+if [ -d "$ETC/iot" ] && [ "$(stat -c '%U %a' "$ETC/iot")" = "$SERVICE_USER 700" ]; then
+  ok "$ETC/iot"
+else
+  as_root install -d -m 0700 -o "$SERVICE_USER" "$ETC/iot"
+fi
 
 # ---------------------------------------------------------------- the scripts
 
@@ -564,14 +584,22 @@ else
     bad "the credential, the URL or the route is wrong - and nothing below can pass"
   fi
 
-  info "2/3  the signaling socket, which is what the daemon actually holds"
-  if "$LIB/server-bridge.py" --url "$URL" --device-id "$DEVICE" \
+  info "2/3  MQTT to AWS IoT Core, which is what the daemon actually holds"
+  if [ ! -s "$ETC/iot/certificate.pem" ]; then
+    # What the bridge would do at its first start. Changes the server's
+    # state - a certificate is issued - so only with --apply.
+    info "no IoT Core certificate yet: asking the server for one"
+    run as_service "$LIB/server-bridge.py" --url "$URL" --device-id "$DEVICE" \
+      --credential-file "$CRED" --iot-certificate
+  fi
+  if as_service "$LIB/server-bridge.py" --url "$URL" --device-id "$DEVICE" \
       --credential-file "$CRED" --probe; then
     ok "the handshake completes"
     PROVED=$((PROVED + 1))
   else
-    bad "the socket did not come up. If 1/3 passed, this is a proxy or a"
-    info "firewall that carries HTTPS and drops the WebSocket upgrade."
+    bad "MQTT did not come up. If 1/3 passed, this is a proxy or a firewall"
+    info "that carries HTTPS and breaks MQTT's ALPN on port 443 - or there is"
+    info "no certificate yet, which --apply asks for."
   fi
 
   if [ -x "$VENV/bin/python3" ] && [ -x "$LIB/webrtc-video.py" ]; then

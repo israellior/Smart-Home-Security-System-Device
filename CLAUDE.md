@@ -79,7 +79,7 @@ the viewer is the app rather than a page served from here.
 | — | Faces recognised in the recorder, steps 3–4 of the face plan | **runs on the Pi 2026-10-19** (release-21, `detect.faces` on porch-2 only): after a person, the head end of the person's box is cut from the camera's 2304×1296 second stream, the face found (BlazeFace), coded (SFace, our TFLite conversion) and matched against `/data/faces/faces.json`. The owner, saved by hand as `p_0001` from four capture frames, was named at 0.65 with a 203 px face, person + face 1.85 s after the PIR; the alert carried `meta.faces`, which the server already stores. Release-20 had the face stream in an appsink and **every clip with faces on hung at its stop and was lost** — an appsink will not pass EOS holding an unpulled frame; release-21 uses a fakesink's `last-sample`, and clips finish `ok=true`. Bundle 100 → 137 MB (SFace float32). **Never tried against a second person**; thresholds are placeholders until step 5 |
 | — | Faces from the server, step 6 of the face plan | **runs on the Pi 2026-10-23** (release-22, a clean build, as a bundle): the hello carries `faces: {model, revision}`, the server answers with the whole list as `faces-sync`, the bridge runs `porchlight-faces.py sync`, and `faces-status` goes back per photo. Six selfie crops uploaded with the app server's `scripts/add-face.mjs` were fetched and coded 7 s after porch-2 reconnected, 5 of 6 usable, and replaced the hand-made `p_0001`. Pillow is in the image for the JPEGs. Contract in `docs/server-brief.md` |
 | — | A longer look for a face, and rings by name | **runs on the Pi 2026-10-23** (release-23, installed by hand, **published 2026-10-24**; porch-2 has `ring_wait_seconds: 4`): after the person, faces are looked for until `detect.face_seconds` (6) - stopping at the first name or the fourth unknown face - with the person's box found again before every frame; the core's wait grows by the same. A ring with faces on holds its alert up to `detect.ring_wait_seconds` (3) for a name, from a recording that looks only for who (`record-clip.py --ring`); a ring during a motion that already named someone carries that name at once. Measured: motion named at 0.70–0.73, 2.6 s after the PIR, once only on the fifth frame 2.9 s into the search (the old 1.5 s would have missed it); a ring from cold named at 0.62, 2.96 s after the press - **36 ms inside the 3 s**, so 4 s is probably the right wait. The app's Face ID-style scan, step 7, is in the app repo |
-| — | The link through AWS IoT Core: MQTT, with the WebSocket as its fallback | **runs on the Pi 2026-12-02** (release-24, a clean build, published and installed with Update now): porch-2 asked for its own certificate and was on MQTT 1 min 43 s after Update now, and connected, Watch, a ring and the Wi-Fi list all worked over it; the slot was kept. Before that, run from a laptop against the live server. `server-bridge.py` makes its own key, asks the server for a certificate with its credential, and speaks MQTT 5 to IoT Core on 443; the daemon is unchanged. Test doorbell `porch-test`, the real bridge with the image's paho 2.1.0: certificate and `online` in 2.3 s, a ring acked in 0.4 s, Watch, `--probe`, a restart, deletion (`removed`; the server retired the certificate and the thing), and a dead certificate renewed into a 401 and `fatal: credential-rejected`. **paho 2.1.0 cannot read "session taken over"**, so the backoff now resets only after a connection lasts a minute: two bridges with one identity traded places about once a minute, not every second. Unit tests in `pi/tests/test_server_bridge.py`. See `porchlightd/docs/protocol.md` |
+| — | The link through AWS IoT Core: MQTT, its only way to the server | **MQTT-only from release-25, 2026-12-02** (the WebSocket and its fallback removed from the bridge and the server; a doorbell's hello on the socket is refused with 1008). **Runs on the Pi 2026-12-02** (release-24, a clean build, published and installed with Update now): porch-2 asked for its own certificate and was on MQTT 1 min 43 s after Update now, and connected, Watch, a ring and the Wi-Fi list all worked over it; the slot was kept. Before that, run from a laptop against the live server. `server-bridge.py` makes its own key, asks the server for a certificate with its credential, and speaks MQTT 5 to IoT Core on 443; the daemon is unchanged. Test doorbell `porch-test`, the real bridge with the image's paho 2.1.0: certificate and `online` in 2.3 s, a ring acked in 0.4 s, Watch, `--probe`, a restart, deletion (`removed`; the server retired the certificate and the thing), and a dead certificate renewed into a 401 and `fatal: credential-rejected`. **paho 2.1.0 cannot read "session taken over"**, so the backoff now resets only after a connection lasts a minute: two bridges with one identity traded places about once a minute, not every second. Unit tests in `pi/tests/test_server_bridge.py`. See `porchlightd/docs/protocol.md` |
 
 ### Read this first: what has run on hardware, and what has not
 
@@ -171,7 +171,7 @@ socket.
 
 **There is no signaling socket of ours in the media path at all.** The daemon's
 bridge holds the device's one link to the app server — MQTT through AWS IoT
-Core, or the WebSocket as `role: "device"`. `viewer-requested` is still the
+Core. `viewer-requested` is still the
 cue, still delivered there, and still not an offer; `peer` is kept
 only so the daemon knows which viewer a later `CallEnded` belongs to, and is
 never passed to the media process.
@@ -462,15 +462,14 @@ because in any other order they are indistinguishable:
 
 | | What it proves | What it cannot see |
 |---|---|---|
-| `server-bridge.py --check` | the credential, the URL, the route | the socket |
-| `server-bridge.py --probe` | the connection the daemon uses: MQTT to IoT Core, to the subscription, with a certificate; else the WebSocket, to `hello-ok` | the camera, the tokens |
+| `server-bridge.py --check` | the credential, the URL, the route | the MQTT connection |
+| `server-bridge.py --probe` | the connection the daemon uses: MQTT to IoT Core, to the subscription (needs a certificate: `--iot-certificate`) | the camera, the tokens |
 | `webrtc-video.py --check` | both LiveKit tokens | the camera, the card |
 
-A network can carry the first and drop the second. A proxy that allows HTTPS
-and refuses a WebSocket upgrade, or opens TLS and breaks MQTT's ALPN, is
-otherwise diagnosed as "the daemon just sits there", which is where the evening
-goes. `--probe` takes over a running daemon's connection: on MQTT it is back in
-seconds, on the WebSocket close 4001 stops it.
+A network can carry the first and drop the second. A proxy that opens TLS
+and breaks MQTT's ALPN on port 443 is otherwise diagnosed as "the daemon just
+sits there", which is where the evening goes. `--probe` takes over a running
+daemon's connection, and the bridge is back in seconds.
 
 **The credential is never an argument.** `provision.sh` prompts for it, or
 reads a file, and checks that it names *this* device — it is
@@ -486,8 +485,8 @@ fails as an authentication error.
   pattern, `Fault`, for it: **Offline's exact negative**, lit with two short
   gaps where Offline is dark with two flashes. Offline passes when the network
   comes back; Fault does not, and somebody has to walk up to the doorbell.
-  Close 4001, close 4002, a missing credential, and on MQTT a certificate
-  request answered 401 or a `removed` all raise it.
+  A missing credential, a certificate request answered 401, and a `removed`
+  all raise it (close codes 4001 and 4002 did, on the WebSocket).
 - **The daemon checks it can read the credential before it starts the bridge.**
   A bridge that dies on a missing file dies instantly, and restarting that
   immediately was a fork loop.
@@ -1061,13 +1060,13 @@ pi/webrtc-video.py      The live call. Camera and mic into LiveKit under a publi
                         of ours. --dry-run is the pipeline alone, --check the
                         tokens alone. The name is stale and the references are not.
 pi/server-bridge.py     porchlightd's link to the app server, as a child process:
-                        C++ has neither MQTT nor a WebSocket. MQTT 5 through AWS
-                        IoT Core (paho) with a certificate it asks the server for,
-                        for a key it makes itself (openssl); the WebSocket when it
-                        has none, and as the fallback. --check proves the
-                        credential over HTTP, --probe the connection - a network
-                        can carry one and drop the other. --iot-certificate asks
-                        for a certificate now.
+                        C++ has no MQTT. MQTT 5 through AWS IoT Core (paho) with
+                        a certificate it asks the server for, for a key it makes
+                        itself (openssl); with none, no link, and it asks again
+                        at every attempt. --check proves the credential over
+                        HTTP, --probe the connection - a network can carry one
+                        and drop the other. --iot-certificate asks for a
+                        certificate now.
 pi/upload-clip.py       One clip, in three steps - signed url, PUT, confirm. Judged
                         by its exit code alone; only the confirm earns a 0.
 pi/record-clip.py       The recorder, as porchlightd's child: gst-launch-1.0 -e
@@ -1153,9 +1152,8 @@ more, and nothing implements it either** — `server.js`, `public/webrtc.html` a
 `tools/signal-test.js` were the three sides of it and all three were deleted on
 2026-09-25. The protocol the Pi actually speaks to the real app server is in
 [porchlightd/docs/protocol.md](porchlightd/docs/protocol.md): one link, held
-by the daemon's bridge — MQTT through IoT Core, or the WebSocket as
-`role: "device"` — carrying alerts out and `viewer-requested` in, and no SDP in
-either direction.
+by the daemon's bridge — MQTT through IoT Core — carrying alerts out and
+`viewer-requested` in, and no SDP in either direction.
 
 It is written down here because Phase 2 means writing this layer by hand again,
 and because the shapes below are what the hand-negotiated version used. Treat
@@ -1289,9 +1287,8 @@ those steps were.
 - **No build step, no framework, no bundler** for the scripts. The one exception is the Pi's venv, which the LiveKit SDK forces — see open
   problem 7.
 - **"One at a time, and a new one replaces the old."** Still how the daemon's
-  link signs in (`role: "device"` on the WebSocket; on MQTT, IoT Core drops an
-  older connection with the same client ID, and the bridge's backoff keeps two
-  from fighting every second). It no
+  link works: IoT Core drops an older connection with the same client ID, and
+  the bridge's backoff keeps two from fighting every second. It no
   longer applies to the call: **one media process serves every viewer**, because
   the Pi publishes one stream and LiveKit copies it out. 1–5 viewers per Pi is
   the target, and that now costs the device nothing.
