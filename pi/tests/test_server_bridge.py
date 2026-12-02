@@ -4,8 +4,8 @@
     python3 -m unittest discover -s pi/tests -p 'test_*.py' -v
 
 No framework: unittest is in the standard library, and so is everything this
-needs. paho and websocket-client are not imported for these - the bridge
-treats both as optional - so it runs anywhere Python does.
+needs. paho is not imported for these - the bridge treats it as optional, so
+--check works without it - and so they run anywhere Python does.
 """
 
 import importlib.util
@@ -209,7 +209,7 @@ class BackoffTest(unittest.TestCase):
         """One connection that came up, stayed up this long, and dropped."""
         self.bridge.on_ready(self.link)
         self.clock.now += lasted
-        return self.bridge.next_wait(self.link, self.came_up)
+        return self.bridge.next_wait(self.came_up)
 
     def test_connections_dropped_at_once_back_off_like_failures(self):
         # Two connections with one identity, each knocking the other off.
@@ -221,6 +221,79 @@ class BackoffTest(unittest.TestCase):
             self.connection(lasted=1)
         self.assertEqual(self.connection(lasted=61), 1)
         self.assertEqual(self.connection(lasted=1), 2)
+
+
+class CertificateTest(unittest.TestCase):
+    """When the bridge asks the server for a certificate - with no WebSocket to
+    fall back on, a doorbell without one has no link at all."""
+
+    def setUp(self):
+        self.clock = FakeClock()
+        self.bridge = Bridge("https://example.invalid", "porch-9", "pl_porch-9_x", iot_dir="/nonexistent")
+        self.answer = ("failed", "cannot reach the server")
+        self.asked = 0
+        self.emitted = []
+
+        def request_certificate(*_args):
+            self.asked += 1
+            return self.answer
+
+        for patch in (mock.patch.object(bridge_module.time, "monotonic", self.clock),
+                      mock.patch.object(bridge_module.random, "random", lambda: 0.5),
+                      mock.patch.object(bridge_module, "request_certificate", request_certificate),
+                      mock.patch.object(bridge_module, "emit", self.emitted.append)):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def test_a_first_certificate_is_asked_for_at_every_attempt(self):
+        for _ in range(3):
+            self.bridge.ask_certificate("none yet")
+            self.clock.now += 2
+        self.assertEqual(self.asked, 3)
+
+    def test_a_renewal_at_most_every_fifteen_minutes(self):
+        self.bridge.ask_certificate("not authorized", renewal=True)
+        self.clock.now += 14 * 60
+        self.bridge.ask_certificate("not authorized", renewal=True)
+        self.assertEqual(self.asked, 1)
+        self.clock.now += 61
+        self.bridge.ask_certificate("not authorized", renewal=True)
+        self.assertEqual(self.asked, 2)
+
+    def test_the_servers_wait_holds_for_a_first_certificate_too(self):
+        self.answer = ("wait", 600)
+        self.bridge.ask_certificate("none yet")
+        self.clock.now += 599
+        self.bridge.ask_certificate("none yet")
+        self.assertEqual(self.asked, 1)
+        self.clock.now += 2
+        self.bridge.ask_certificate("none yet")
+        self.assertEqual(self.asked, 2)
+
+    def test_a_refused_credential_is_fatal(self):
+        self.answer = ("refused", '{"error":"Invalid device credential"}')
+        self.assertFalse(self.bridge.ask_certificate("none yet"))
+        self.assertTrue(self.bridge.stop)
+        self.assertEqual(self.emitted, [{"type": "fatal", "reason": "credential-rejected"}])
+
+    def test_three_drops_before_connack_ask_for_a_new_one(self):
+        dropped = bridge_module.Outcome(before_connack=True, reason="disconnected: Unspecified error")
+        for _ in range(2):
+            self.bridge.next_wait(dropped)
+        self.assertEqual(self.asked, 0)
+        self.bridge.next_wait(dropped)
+        self.assertEqual(self.asked, 1)
+
+    def test_not_authorized_asks_at_once_and_waits_long_if_none_comes(self):
+        refused = bridge_module.Outcome(refused=True, reason="connection refused: Not authorized")
+        self.assertEqual(self.bridge.next_wait(refused), 60)
+        self.assertEqual(self.asked, 1)
+
+    def test_a_new_certificate_reconnects_at_once(self):
+        self.answer = ("issued", "a1b2c3-ats.iot.eu-west-1.amazonaws.com")
+        refused = bridge_module.Outcome(refused=True, reason="connection refused: Not authorized")
+        self.bridge.delay = 32
+        self.assertEqual(self.bridge.next_wait(refused), 1)
 
 
 class BridgeDispatchTest(unittest.TestCase):

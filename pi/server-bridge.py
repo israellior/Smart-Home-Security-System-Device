@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """The daemon's link to the app server, as a child process.
 
-porchlightd is C++ and has no WebSocket and no MQTT, so the link lives here,
-in Python, instead of becoming a TLS dependency in the daemon.
+porchlightd is C++ and has no MQTT, so the link lives here, in Python,
+instead of becoming a TLS dependency in the daemon.
 
 It is deliberately stupid. Every rule about when to alert, what to retry and
 what to drop is in the daemon's core, which is tested. This connects, says
@@ -32,19 +32,13 @@ relays what it reports. See start_update and start_wifi. The people this
 doorbell knows need no root: porchlight-faces.py runs as this same user, and
 start_faces runs it directly.
 
-TWO WAYS TO THE SERVER, while doorbells move from one to the other:
-
-  MQTT through AWS IoT Core, when this doorbell has a certificate in
-  /etc/porchlight/iot. It sends on porchlight/<id>/up/<type> and listens on
-  porchlight/<id>/down/<type>, with the same JSON as above; the certificate
-  is who it is, so there is no token in its hello. It asks the server for
-  that certificate itself, with its credential, for a key it makes here -
-  the key never leaves the doorbell. See request_certificate.
-
-  The signaling WebSocket, as before, when it has none - and, for now, as a
-  fallback when MQTT has not connected for ten minutes, so a doorbell that
-  cannot reach IoT Core can still be reached to be fixed. That fallback goes
-  with the server's WebSocket.
+ONE WAY TO THE SERVER: MQTT through AWS IoT Core, with the certificate in
+/etc/porchlight/iot. It sends on porchlight/<id>/up/<type> and listens on
+porchlight/<id>/down/<type>, with the JSON above; the certificate is who it
+is, so there is no token in its hello. It asks the server for that
+certificate itself, over HTTPS with its credential, for a key it makes here -
+the key never leaves the doorbell. See request_certificate. Until it has one
+it has no link at all, and asks again at every attempt.
 
 There is no enrolment. The credential is written onto the SD card when the
 device is built; this only ever reads it. The certificate is derived from it.
@@ -52,12 +46,11 @@ device is built; this only ever reads it. The certificate is derived from it.
 By hand, against a live server and with no daemon involved. --check and
 --probe are the two halves of a first connection and they fail differently:
 --check is one HTTPS request and proves the credential, the URL and the
-route; --probe makes the connection the daemon depends on - MQTT if this
-doorbell has a certificate, the WebSocket if not - and proves the handshake.
-A device that passes the first and fails the second has a network in the way
-that allows HTTPS and not the other - otherwise diagnosed as "the daemon just
-sits there". --iot-certificate asks for a certificate now, as the bridge
-would at start.
+route; --probe makes the MQTT connection the daemon depends on and proves the
+handshake. A device that passes the first and fails the second has a network
+in the way that allows HTTPS and not MQTT's ALPN - otherwise diagnosed as
+"the daemon just sits there". --iot-certificate asks for a certificate now,
+as the bridge would at start; --probe needs one.
 
     ./server-bridge.py --url http://host:4000 --device-id porch-1 \\
         --credential-file /etc/porchlight/credential --check
@@ -87,21 +80,11 @@ import urllib.error
 import urllib.request
 
 try:
-    import websocket  # python3-websocket
-except ImportError:  # --check is pure stdlib and must work without it
-    websocket = None
-
-try:
     import paho.mqtt.client as mqtt  # python3-paho-mqtt
     from paho.mqtt.packettypes import PacketTypes
     from paho.mqtt.properties import Properties
-except ImportError:  # an image from before IoT Core: the WebSocket only
+except ImportError:  # --check and --iot-certificate are stdlib and must work without it
     mqtt = None
-
-# Three roles share this socket and replacement is scoped per role, so the
-# daemon claiming "pi" would close the media script's socket on every
-# reconnect - which looks like video randomly failing, not like an auth bug.
-HELLO_ROLE = "device"
 
 # Reconnect delays. A doorbell that has been offline for an hour should come
 # back promptly, but a street of them must not return in the same second.
@@ -117,18 +100,12 @@ RECONNECT_MAX = 60.0
 # image's, cannot read IoT Core's "session taken over" (MqttLink.on_disconnect).
 STABLE_AFTER = 60.0
 
-# How long the server has to answer our hello before we assume the socket is
-# no longer a socket. The server drops anything that has not said hello within
-# ten seconds; this is the mirror of that rule, and it exists because a TCP
-# connection that is open but dead looks exactly like one that is working. A
-# transparent proxy that accepts the upgrade and forwards nothing is the usual
-# cause, and without this the daemon waits for it forever. MQTT's CONNACK and
-# SUBACK are held to the same ten seconds, for the same reason.
+# How long IoT Core has to answer the connection - CONNACK, then SUBACK -
+# before we assume it is no longer a connection. A TCP connection that is open
+# but dead looks exactly like one that is working; a middlebox that accepts
+# the TLS and forwards nothing is the usual cause, and without this the
+# daemon waits for it forever.
 HELLO_TIMEOUT = 10.0
-
-CLOSE_REPLACED = 4001
-CLOSE_BAD_CREDENTIAL = 4002
-CLOSE_NO_HELLO = 4003
 
 # The Wi-Fi signal, for the app. Read every half minute and sent only when it
 # has moved by a few dB - a signal wanders by one or two from second to second,
@@ -233,21 +210,13 @@ OPENSSL = "openssl"
 # this many of those in a row - or one plain "not authorized" - the bridge
 # asks the server for a new one, at most once in RENEW_EVERY. The server's
 # answer decides: a new certificate, or 401 because the credential itself is
-# gone, which is as permanent as close code 4002 ever was.
+# gone, which is permanent. A doorbell with no certificate at all is not held
+# to RENEW_EVERY - it has no link until it gets one - only to the server's own
+# limit, a 429 that says how long to wait.
 RENEW_AFTER_DROPS = 3
 RENEW_EVERY = 15 * 60
 
-# MQTT that has not connected for this long gives way to the WebSocket, and
-# is tried again after the second. A doorbell that cannot be reached cannot
-# be sent the update that would fix it - and RAUC would not roll back for
-# this, because the daemon is still steady. Goes with the server's WebSocket.
-FALLBACK_AFTER = 10 * 60
-MQTT_RETRY_AFTER = 30 * 60
-
-# How often the bridge looks up from a working WebSocket to see whether it
-# could be on MQTT instead - a certificate that has come, a fallback that has
-# run its course. Cheap: asking for a certificate has its own limit.
-SWITCH_CHECK = 5 * 60
+# How often the bridge looks for a list of people whose parts stopped coming.
 HOUSEKEEPING_TICK = 15.0
 
 # MQTT reason codes this cares about.
@@ -371,33 +340,11 @@ def capabilities():
     return frame
 
 
-def hello_frame(device_id, credential):
-    """Said first on every WebSocket connection, by the bridge and by --probe
-    alike. On the WebSocket the hello is also the sign-in, so it carries the
-    credential."""
-    return {"type": "hello", "role": HELLO_ROLE, "deviceId": device_id,
-            "token": credential, **capabilities()}
-
-
 def iot_hello():
-    """The hello on MQTT. No role, name or token: the certificate the
-    connection was made with already said who this is."""
+    """Said first on every connection, once the subscription is in place. No
+    role, name or token: the certificate the connection was made with already
+    said who this is."""
     return {"type": "hello", **capabilities()}
-
-
-def close_meaning(code):
-    """What a close code means to this device, in the words the docs use."""
-    if code == CLOSE_BAD_CREDENTIAL:
-        return ("the credential was refused. This is permanent: re-mint the device "
-                "on the server and write the new credential onto the card.")
-    if code == CLOSE_REPLACED:
-        return ("another connection signed in as this device. Something else is "
-                "already running - a second porchlightd, or a stale one.")
-    if code == CLOSE_NO_HELLO:
-        return "the server says we never said hello, which would be a bug in here."
-    if code == 1013:
-        return "the server is temporarily unable to take us. It is worth retrying."
-    return "no reason given; the daemon would retry with backoff."
 
 
 def read_rssi(path=WIRELESS_STATS):
@@ -465,12 +412,11 @@ def note(text):
     sys.stderr.flush()
 
 
-def signal_url(base_url):
-    if base_url.startswith("https://"):
-        return "wss://" + base_url[len("https://"):].rstrip("/") + "/signal"
-    if base_url.startswith("http://"):
-        return "ws://" + base_url[len("http://"):].rstrip("/") + "/signal"
-    raise SystemExit(f"--url must start with http:// or https://, got {base_url!r}")
+def check_url(base_url):
+    """The server's address as the card gave it, or a refusal to start."""
+    if not base_url.startswith(("https://", "http://")):
+        raise SystemExit(f"--url must start with http:// or https://, got {base_url!r}")
+    return base_url.rstrip("/")
 
 
 def read_credential(path):
@@ -741,142 +687,16 @@ class Outcome:
         self.reason = reason
 
 
-# --- The two ways to the server ---------------------------------------------
-
-class WebSocketLink:
-    """The signaling WebSocket, as it has always been."""
-
-    kind = "websocket"
-
-    def __init__(self, bridge):
-        self.bridge = bridge
-        self.socket = None
-        self.ready = False
-        self.reached = False
-        self.fatal = None
-        self.reason = "closed"
-        # Armed when the socket opens, cancelled by hello-ok. See HELLO_TIMEOUT.
-        self.hello_timer = None
-        # stdin is read on its own thread, and the signal on another, so
-        # several threads can reach the socket. websocket-client does not
-        # serialise writes, and interleaved frames would corrupt the stream
-        # rather than merely reorder it.
-        self.sending = threading.Lock()
-
-    def run_once(self):
-        self.socket = websocket.WebSocketApp(
-            self.bridge.ws_url,
-            on_open=self.on_open,
-            on_message=self.on_message,
-            on_close=self.on_close,
-            on_error=lambda _socket, error: note(f"socket error: {error}"),
-        )
-        # run_forever owns this thread and does nothing else, which is what
-        # keeps the automatic pong answering the server's 30s pings. Anything
-        # that blocks in here shows up as a flaky network.
-        self.socket.run_forever(ping_interval=20, ping_timeout=10)
-        self.cancel_hello_timer()
-        self.ready = False
-        return Outcome(ready=self.reached, fatal=self.fatal, reason=self.reason)
-
-    def on_open(self, socket):
-        # The server closes anything that has not said hello within ten
-        # seconds, so this is the first thing that happens.
-        with self.sending:
-            socket.send(json.dumps(hello_frame(self.bridge.device_id, self.bridge.credential)))
-
-        def unanswered():
-            if self.ready:
-                return
-            note(f"no answer to hello in {HELLO_TIMEOUT:.0f}s; starting again")
-            # Not a graceful close: a peer that never answered the handshake
-            # will not complete a closing one either, and waiting for it is
-            # the stall this timer exists to end.
-            socket.close()
-
-        self.hello_timer = threading.Timer(HELLO_TIMEOUT, unanswered)
-        self.hello_timer.daemon = True
-        self.hello_timer.start()
-
-    def cancel_hello_timer(self):
-        if self.hello_timer is not None:
-            self.hello_timer.cancel()
-            self.hello_timer = None
-
-    def on_message(self, _socket, raw):
-        try:
-            message = json.loads(raw)
-        except ValueError:
-            note(f"ignoring unparseable frame: {raw[:120]}")
-            return
-        if not isinstance(message, dict):
-            return
-
-        kind = message.get("type")
-        if kind == "hello-ok":
-            self.cancel_hello_timer()
-            self.ready = True
-            self.reached = True
-            note(f"connected over the WebSocket as role={HELLO_ROLE} deviceId={self.bridge.device_id}")
-            self.bridge.on_ready(self)
-        elif kind == "hello-error":
-            # The server should close after this, and this one does. Closing it
-            # ourselves covers the server that does not: a socket left open
-            # after a refused hello is one nothing will ever arrive on, and
-            # waiting out HELLO_TIMEOUT for it only delays the retry.
-            note(f"hello refused: {message.get('error')}")
-            self.cancel_hello_timer()
-            _socket.close()
-        elif kind == "ping":
-            self.send({"type": "pong"})
-        elif kind == "replaced":
-            note("another connection with our role took over")
-        else:
-            self.bridge.on_message(self, kind, message)
-
-    def on_close(self, _socket, code, reason):
-        self.cancel_hello_timer()
-        self.ready = False
-        self.reason = f"closed {code}"
-        if code == CLOSE_BAD_CREDENTIAL:
-            note("credential rejected. This is permanent - the device must be "
-                 "re-minted and re-flashed. Not reconnecting.")
-            self.fatal = "credential-rejected"
-        elif code == CLOSE_REPLACED:
-            # Reconnecting would fight whatever displaced us, most likely a
-            # second copy of the daemon.
-            note("replaced by another connection of our role; not reconnecting")
-            self.fatal = "replaced"
-        elif code == CLOSE_NO_HELLO:
-            note("server says we never sent hello - that is a bug here")
-        else:
-            note(f"disconnected: {code} {reason} - {close_meaning(code)}")
-
-    def send(self, message):
-        if not self.ready:
-            return False
-        try:
-            with self.sending:
-                self.socket.send(json.dumps(message))
-            return True
-        except Exception as error:  # the socket can die between check and send
-            note(f"send failed: {error}")
-            return False
-
-    def close(self):
-        if self.socket is not None:
-            self.socket.close()
-
+# --- The way to the server ------------------------------------------------
 
 class MqttLink:
     """MQTT 5 to AWS IoT Core, with this doorbell's certificate.
 
-    One connection per run_once, like the WebSocket: the bridge's own loop
-    reconnects, with jitter, and decides between the two. paho runs the
-    connection on its own thread (loop_start), which is what makes publishing
-    from the bridge's other threads safe; its callbacks run there, and must
-    never wait on anything, for the reason the WebSocket's run_forever must
-    not - and because paho sends a message's PUBACK only when its callback
+    One connection per run_once: the bridge's own loop reconnects, with
+    jitter. paho runs the connection on its own thread (loop_start), which is
+    what makes publishing from the bridge's other threads safe; its callbacks
+    run there, and must never wait on anything - a callback that blocks stops
+    the keepalive, and paho sends a message's PUBACK only when its callback
     returns."""
 
     kind = "mqtt"
@@ -1007,8 +827,8 @@ class MqttLink:
     def on_disconnect(self, _client, _userdata, _flags, reason_code, _properties):
         if getattr(reason_code, "value", None) == RC_SESSION_TAKEN_OVER:
             # Another connection with our name - a --probe by hand, most
-            # likely, or a second bridge. Not fatal, unlike close 4001: a
-            # probe is over in a second, and STABLE_AFTER keeps a real second
+            # likely, or a second bridge. Not fatal: a probe is over in a
+            # second, and STABLE_AFTER keeps a real second
             # one from fighting us every second. paho 2.1.0, the image's,
             # never gets here: it reads a DISCONNECT's reason only from a
             # packet longer than two bytes, and IoT Core's is one or two - so
@@ -1037,70 +857,6 @@ class MqttLink:
                 pass
         self.answered.set()
         self.ended.set()
-
-
-def probe(base_url, device_id, credential, timeout=HELLO_TIMEOUT * 2):
-    """Open the real socket, say hello, and report what came back.
-
-    The last step of provisioning, and the first thing to run when a device
-    that used to work has stopped. It answers a question --check cannot: the
-    daemon speaks WebSocket, and a network can carry the HTTPS request that
-    proves the credential while dropping the upgrade that carries everything
-    else. It connects once and never retries - this is a verdict, not a link.
-
-    Exits non-zero on anything but hello-ok, so a provisioning script can stop.
-    """
-    outcome = {"ok": False, "why": "no answer at all", "hello": {}}
-    done = threading.Event()
-
-    def on_open(socket):
-        note(f"socket open, saying hello as role={HELLO_ROLE} deviceId={device_id}")
-        socket.send(json.dumps(hello_frame(device_id, credential)))
-
-    def on_message(socket, raw):
-        try:
-            message = json.loads(raw)
-        except ValueError:
-            return
-        kind = message.get("type")
-        if kind == "hello-ok":
-            outcome["ok"] = True
-            outcome["hello"] = message
-            socket.close()
-        elif kind == "hello-error":
-            outcome["why"] = f"the server refused the hello: {message.get('error')}"
-            socket.close()
-
-    def on_close(_socket, code, reason):
-        if not outcome["ok"] and code is not None:
-            outcome["why"] = f"closed {code} {reason or ''} - {close_meaning(code)}"
-        done.set()
-
-    socket = websocket.WebSocketApp(
-        signal_url(base_url),
-        on_open=on_open,
-        on_message=on_message,
-        on_close=on_close,
-        on_error=lambda _socket, error: outcome.update(why=f"socket error: {error}"),
-    )
-    threading.Thread(target=socket.run_forever, daemon=True).start()
-
-    if not done.wait(timeout):
-        # Nothing came back and nothing closed. The connection is open and
-        # dead, which is the one case this probe exists to be able to name.
-        note(f"nothing in {timeout:.0f}s. The socket is open and silent, which is a "
-             "proxy or a middlebox rather than the server.")
-        socket.close()
-        return 1
-
-    if not outcome["ok"]:
-        note(f"the socket did not come up: {outcome['why']}")
-        return 1
-
-    answer = outcome["hello"]
-    note(f"connected. The server knows this device as {answer.get('deviceId')} "
-         f"(record {answer.get('device')}). This is what porchlightd does at boot.")
-    return 0
 
 
 class _ProbeTarget:
@@ -1142,8 +898,7 @@ def probe_mqtt(device_id, iot_dir):
 
 class Bridge:
     def __init__(self, base_url, device_id, credential, iot_dir=IOT_DIR):
-        self.base_url = base_url
-        self.ws_url = signal_url(base_url)
+        self.base_url = check_url(base_url)
         self.device_id = device_id
         self.credential = credential
         self.iot_dir = iot_dir
@@ -1172,28 +927,36 @@ class Bridge:
         self.faces_waiting = None
         self.faces_parts = FacesParts()
         # The answer to the last sync, until it has reached the server: the
-        # socket may well be down when a long sync ends, and the hello after
-        # it reports the new revision, so nothing would make it be asked again.
+        # connection may well be down when a long sync ends, and the hello
+        # after it reports the new revision, so nothing would make it be asked
+        # again.
         self.faces_unsent = None
-        # MQTT's troubles: drops before any answer, since the last connection
-        # that worked; when they began; until when the WebSocket stands in.
+        # Drops before any answer since the last connection that worked - how
+        # a certificate that stopped working shows (RENEW_AFTER_DROPS).
         self.drops = 0
-        self.mqtt_trouble_since = None
-        self.fallback_until = 0.0
-        self.in_fallback = False
-        self.next_ask = 0.0
+        # When a renewal may be asked for again (RENEW_EVERY), and when the
+        # server will issue one again (the Retry-After of its 429).
+        self.next_renewal = 0.0
+        self.not_before = 0.0
         # When the current connection came up. See STABLE_AFTER.
         self.ready_at = 0.0
 
-    # --- choosing, and reconnecting ---
+    # --- connecting, and reconnecting ---
 
     def run(self):
         for target in (self.read_stdin, self.report_link, self.housekeeping):
             threading.Thread(target=target, daemon=True).start()
         while not self.stop:
-            link = self.choose_link()
-            if self.stop:
-                break
+            if not iot_ready(self.iot_dir):
+                self.ask_certificate("this doorbell has none yet")
+                if self.stop:
+                    break
+                if not iot_ready(self.iot_dir):
+                    wait = max(self.backoff(), self.not_before - time.monotonic())
+                    note(f"no certificate yet; asking again in {wait:.1f}s")
+                    time.sleep(wait)
+                    continue
+            link = MqttLink(self)
             self.link = link
             outcome = link.run_once()
             self.link = None
@@ -1205,70 +968,48 @@ class Bridge:
             if outcome.fatal:
                 self.give_up(outcome.fatal)
                 break
-            wait = self.next_wait(link, outcome)
+            wait = self.next_wait(outcome)
             if self.stop:
                 break
-            # Jittered, so a power cut on a street does not return as a
-            # thundering herd.
-            note(f"{link.kind}: {outcome.reason}; reconnecting in {wait:.1f}s")
+            note(f"{outcome.reason}; reconnecting in {wait:.1f}s")
             time.sleep(wait)
 
-    def mqtt_wanted(self):
-        """MQTT if this doorbell can have it now: paho installed, a
-        certificate - asked for here if there is none - and no fallback in
-        force."""
-        if mqtt is None or time.monotonic() < self.fallback_until:
-            return False
-        if not iot_ready(self.iot_dir):
-            self.ask_certificate("this doorbell has none yet")
-        return iot_ready(self.iot_dir)
-
-    def choose_link(self):
-        if self.mqtt_wanted() or websocket is None:
-            return MqttLink(self)
-        return WebSocketLink(self)
-
-    def next_wait(self, link, outcome):
-        now = time.monotonic()
+    def next_wait(self, outcome):
         if outcome.ready:
             # It came up; whether that resets the delay depends on how long
             # it stayed up. See STABLE_AFTER.
-            if now - self.ready_at >= STABLE_AFTER:
+            if time.monotonic() - self.ready_at >= STABLE_AFTER:
                 self.delay = RECONNECT_INITIAL
-            if link.kind == "mqtt":
-                self.drops = 0
-                self.mqtt_trouble_since = None
-                self.in_fallback = False
-        elif link.kind == "mqtt":
+            self.drops = 0
+        else:
             if outcome.refused or outcome.before_connack:
                 self.drops += 1
             if (outcome.refused or self.drops >= RENEW_AFTER_DROPS) and \
-                    self.ask_certificate(outcome.reason):
+                    self.ask_certificate(outcome.reason, renewal=True):
                 self.drops = 0
                 self.delay = RECONNECT_INITIAL
-            if self.mqtt_trouble_since is None:
-                self.mqtt_trouble_since = now
-            if not self.stop and websocket is not None and \
-                    (self.in_fallback or now - self.mqtt_trouble_since >= FALLBACK_AFTER):
-                self.fallback_until = now + MQTT_RETRY_AFTER
-                self.in_fallback = True
-                self.mqtt_trouble_since = None
-                note(f"MQTT has not connected for {FALLBACK_AFTER // 60} minutes; using the "
-                     f"WebSocket, and trying MQTT again in {MQTT_RETRY_AFTER // 60}")
             elif outcome.refused:
                 # Refused and not renewed: nothing will change in a second.
                 self.delay = RECONNECT_MAX
+        return self.backoff()
+
+    def backoff(self):
+        """The next wait, doubling the one after it. Jittered, so a power cut
+        on a street does not come back as a thundering herd."""
         wait = min(self.delay, RECONNECT_MAX) * (0.5 + random.random())
         self.delay = min(self.delay * 2, RECONNECT_MAX)
         return wait
 
-    def ask_certificate(self, why):
-        """Asks the server for a certificate, at most once in RENEW_EVERY.
-        Returns whether a new one arrived."""
+    def ask_certificate(self, why, renewal=False):
+        """Asks the server for a certificate; returns whether a new one
+        arrived. A renewal - the certificate here stopped working - at most
+        once in RENEW_EVERY. A first one at every attempt: until it comes
+        there is no link at all. Both wait out the server's 429."""
         now = time.monotonic()
-        if now < self.next_ask or self.stop:
+        if self.stop or now < self.not_before or (renewal and now < self.next_renewal):
             return False
-        self.next_ask = now + RENEW_EVERY
+        if renewal:
+            self.next_renewal = now + RENEW_EVERY
         note(f"asking the server for an IoT Core certificate ({why})")
         result, detail = request_certificate(self.base_url, self.device_id, self.credential, self.iot_dir)
         if result == "issued":
@@ -1276,12 +1017,11 @@ class Bridge:
             return True
         if result == "refused":
             # The credential is gone - the doorbell was deleted, or re-minted.
-            # The same news close 4002 always was, and as permanent.
             note(f"the server refused the credential ({detail}). This is permanent - the device "
                  "must be re-minted and re-flashed.")
             self.give_up("credential-rejected")
         elif result == "wait":
-            self.next_ask = now + detail
+            self.not_before = now + detail
             note(f"the server issued one moments ago; asking again in {detail}s")
         else:
             note(f"no certificate this time: {detail}")
@@ -1297,10 +1037,8 @@ class Bridge:
             link.close()
 
     def housekeeping(self):
-        """Every few seconds, the things nothing else wakes for: a list of
-        people whose parts stopped coming, and a WebSocket that could be MQTT
-        by now."""
-        last_switch_check = time.monotonic()
+        """Every few seconds, what nothing else wakes for: a list of people
+        whose parts stopped coming."""
         while not self.stop:
             time.sleep(HOUSEKEEPING_TICK)
             revision = self.faces_parts.overdue()
@@ -1308,14 +1046,8 @@ class Bridge:
                 note(f"faces-sync {revision} incomplete after {FACES_PARTS_TIMEOUT:.0f}s; asking again")
                 if not self.send(iot_hello()):
                     note("not connected; the next connection's hello asks for it")
-            link = self.link
-            if isinstance(link, WebSocketLink) and time.monotonic() - last_switch_check >= SWITCH_CHECK:
-                last_switch_check = time.monotonic()
-                if self.mqtt_wanted():
-                    note("a certificate is ready and MQTT is due; moving off the WebSocket")
-                    link.close()
 
-    # --- what the links report ---
+    # --- what the link reports ---
 
     def on_ready(self, link):
         """A connection that works. On the link's own thread: quick."""
@@ -1651,38 +1383,35 @@ def main():
     parser.add_argument("--check", action="store_true",
                         help="verify the credential over HTTP and exit")
     parser.add_argument("--probe", action="store_true",
-                        help="make the connection once - MQTT if there is a certificate, "
-                             "else the WebSocket - report, and exit")
+                        help="make the MQTT connection once, report, and exit")
     parser.add_argument("--iot-certificate", action="store_true",
                         help="ask the server for an IoT Core certificate now, keep it, and exit")
     options = parser.parse_args()
 
+    url = check_url(options.url)
     credential = read_credential(options.credential_file)
 
     if options.check:
-        check(options.url, options.device_id, credential)
+        check(url, options.device_id, credential)
         return
 
     if options.iot_certificate:
-        result, detail = request_certificate(options.url, options.device_id, credential, options.iot_dir)
+        result, detail = request_certificate(url, options.device_id, credential, options.iot_dir)
         if result == "issued":
             note(f"certificate kept in {options.iot_dir}; connect to {detail}")
             return
         raise SystemExit(f"no certificate: {result} {detail}")
 
-    if websocket is None and mqtt is None:
-        raise SystemExit(
-            "neither python3-websocket nor python3-paho-mqtt is installed - there is no way "
-            "to the server")
+    if mqtt is None:
+        raise SystemExit("python3-paho-mqtt is not installed - there is no way to the server")
 
     if options.probe:
-        if mqtt is not None and iot_ready(options.iot_dir):
-            raise SystemExit(probe_mqtt(options.device_id, options.iot_dir))
-        if websocket is None:
-            raise SystemExit("no certificate yet, and no python3-websocket to probe instead")
-        raise SystemExit(probe(options.url, options.device_id, credential))
+        if not iot_ready(options.iot_dir):
+            raise SystemExit(f"no certificate in {options.iot_dir} yet: --iot-certificate asks "
+                             "for one, as the bridge would at start")
+        raise SystemExit(probe_mqtt(options.device_id, options.iot_dir))
 
-    Bridge(options.url, options.device_id, credential, options.iot_dir).run()
+    Bridge(url, options.device_id, credential, options.iot_dir).run()
 
 
 if __name__ == "__main__":
