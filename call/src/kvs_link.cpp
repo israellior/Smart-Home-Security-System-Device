@@ -159,6 +159,13 @@ bool KvsLink::join(std::string& error) {
   if (joined_at_ != Clock::time_point{}) {
     signalingClientDisconnectSync(signaling_);
   }
+  // Candidates queued before now belong to a session that is gone. From here
+  // on, one that arrives ahead of the offer is for the session this join
+  // starts, and is kept for it.
+  {
+    std::lock_guard lock(session_lock_);
+    early_candidates_.clear();
+  }
   STATUS status = signalingClientFetchSync(signaling_);
   if (STATUS_FAILED(status)) {
     error = std::format("could not look the channel up ({})", hex(status));
@@ -418,6 +425,7 @@ void KvsLink::handle_candidate(const SignalingMessage& message) {
     addIceCandidate(pc_, candidate.candidate);
   } else {
     early_candidates_.emplace_back(candidate.candidate);
+    early_candidates_seen_++;
   }
 }
 
@@ -513,7 +521,11 @@ void KvsLink::retire_session() {
     tag_ = nullptr;
     video_ = nullptr;
     audio_ = nullptr;
-    early_candidates_.clear();
+    // early_candidates_ is left alone: handle_offer retires the old session
+    // first thing, and the storage session sometimes sends its candidate
+    // *before* its offer. Clearing here threw that candidate away - no TURN
+    // permission for it, so no check could succeed, and ICE failed after the
+    // timeout in about one run in seven. join() clears it instead.
   }
   connected_ = false;
   disconnected_since_ms_ = 0;
@@ -579,10 +591,16 @@ VOID KvsLink::on_connection_state(UINT64 custom, RTC_PEER_CONNECTION_STATE state
       link->connected_ = true;
       link->state_ = LinkState::Live;
       link->connections_++;
+      {
+        std::lock_guard lock(link->bitrate_lock_);
+        link->bitrate_.begin(Clock::now());
+      }
       std::printf("kvs: live - connected to the storage session %lld ms after the offer "
-                  "(candidates: %llu in, %llu out of which %llu relay)\n",
+                  "(candidates: %llu in, %llu of them ahead of the offer; %llu out of which %llu "
+                  "relay)\n",
                   ms_since(link->offer_at_),
                   static_cast<unsigned long long>(link->candidates_in_.load()),
+                  static_cast<unsigned long long>(link->early_candidates_seen_.load()),
                   static_cast<unsigned long long>(link->candidates_out_.load()),
                   static_cast<unsigned long long>(link->relay_candidates_out_.load()));
       // A viewer can only start decoding at a keyframe.

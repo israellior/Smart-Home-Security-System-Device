@@ -55,6 +55,21 @@ TEST(Bitrate, LossIsAveragedBeforeItCuts) {
   EXPECT_LT(b.current_kbps(), 2000);
 }
 
+// Found on the Pi: the first report of a session read a 5 ms delay trend and
+// halved the picture the moment the viewer first saw it.
+TEST(Bitrate, ASessionsFirstSecondsDoNotMoveTheRate) {
+  BitrateController b(300, 1500, 2500);
+  const auto t = Clock::now();
+  b.begin(t);
+  EXPECT_FALSE(b.on_feedback(t + milliseconds(100), 100, 100, 5.35));
+  EXPECT_FALSE(b.on_feedback(t + milliseconds(1900), 100, 100, 5.35));
+  EXPECT_EQ(b.current_kbps(), 1500);
+  // Past the warm-up, the same report counts.
+  const auto next = b.on_feedback(t + BitrateController::kWarmUp + milliseconds(10), 100, 100, 5.35);
+  ASSERT_TRUE(next);
+  EXPECT_EQ(*next, 750);
+}
+
 TEST(Bitrate, NeverBelowTheMinimumOrAboveTheMaximum) {
   BitrateController b(300, 400, 2500);
   auto t = Clock::now();

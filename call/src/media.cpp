@@ -242,7 +242,7 @@ GstFlowReturn Media::deliver(GstElement* sink, Track track) {
 }
 
 void Media::play_talk(const uint8_t* data, size_t size) {
-  if (!talk_src_ || size == 0) {
+  if (!talk_src_ || size == 0 || talk_off_) {
     return;
   }
   talk_frames_++;
@@ -340,9 +340,19 @@ std::optional<std::string> Media::poll() {
   if (clock_) {
     g_object_set(clock_, "text", wall_clock_text().c_str(), nullptr);
   }
-  auto capture_error = drain(capture_);
-  auto playback_error = drain(playback_);
-  return capture_error ? capture_error : playback_error;
+  // The speaker failing is not a reason to end the call: the picture and the
+  // doorbell's own microphone matter more, and a viewer can still see who is
+  // there. Talk-back goes, says so once, and the call carries on.
+  //
+  // Stopped, not freed: play_talk runs on the SDK's thread and may be pushing
+  // into the appsrc this instant. The flag turns it away; the elements live
+  // until stop().
+  if (auto playback_error = drain(playback_); playback_error && !talk_off_.exchange(true)) {
+    std::printf("media: the speaker failed (%s); talk-back is off for this call\n",
+                playback_error->c_str());
+    gst_element_set_state(playback_, GST_STATE_NULL);
+  }
+  return drain(capture_);
 }
 
 MediaCounters Media::counters() const {

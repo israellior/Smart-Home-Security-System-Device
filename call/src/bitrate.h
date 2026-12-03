@@ -18,6 +18,13 @@ class BitrateController {
  public:
   BitrateController(int min_kbps, int start_kbps, int max_kbps);
 
+  // A session has just come up. Its first seconds of feedback are noisy -
+  // on the Pi the very first report read a 5 ms delay trend and halved the
+  // picture the moment the viewer first saw it - so for kWarmUp the reports
+  // only feed the loss average, and the rate is left alone.
+  void begin(std::chrono::steady_clock::time_point now);
+  static constexpr std::chrono::seconds kWarmUp{2};
+
   // One congestion report. Returns the new bitrate when it should change now,
   // nothing when it holds or a change was made too recently.
   std::optional<int> on_feedback(std::chrono::steady_clock::time_point now, uint64_t tx_packets,
@@ -32,6 +39,7 @@ class BitrateController {
   int current_;
   double average_loss_ = 0.0;
   std::optional<std::chrono::steady_clock::time_point> last_change_;
+  std::optional<std::chrono::steady_clock::time_point> warm_until_;
 };
 
 }  // namespace porch::call

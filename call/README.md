@@ -86,19 +86,40 @@ Exit codes: 0 stopped, 1 configuration (will fail the same way again), 2 media.
 ## The trusted roots
 
 `kvs-roots.pem` holds Amazon Root CA 1-4 and Starfield Services Root G2,
-copied from Ubuntu 24.04's ca-certificates with their SHA-256 fingerprints
-written above them. With the whole system bundle as the CA file, the SDK's TLS
-failed to find an issuer for the KVS endpoints' chain (it ends in a
-Starfield-to-Amazon cross-sign), although each of the two roots that matter
-worked on its own. The five cover both ways AWS may present the chain. Check
-each fingerprint against a second source before changing the file.
+copied from Ubuntu 24.04's ca-certificates. With the whole system bundle as
+the CA file, the SDK's TLS failed to find an issuer for the KVS endpoints'
+chain (it ends in a Starfield-to-Amazon cross-sign), although each of the two
+roots that matter worked on its own. The five cover both ways AWS may present
+the chain. Check each fingerprint against a second source before changing
+the file:
+
+| Root | Until | SHA-256 |
+|---|---|---|
+| Amazon Root CA 1 | 2038-01-17 | `8E:CD:E6:88:4F:3D:87:B1:12:5B:A3:1A:C3:FC:B1:3D:70:16:DE:7F:57:CC:90:4F:E1:CB:97:C6:AE:98:19:6E` |
+| Amazon Root CA 2 | 2040-05-26 | `1B:A5:B2:AA:8C:65:40:1A:82:96:01:18:F8:0B:EC:4F:62:30:4D:83:CE:C4:71:3A:19:C3:9C:01:1E:A4:6D:B4` |
+| Amazon Root CA 3 | 2040-05-26 | `18:CE:6C:FE:7B:F1:4E:60:B2:E3:47:B8:DF:E8:68:CB:31:D0:2E:BB:3A:DA:27:15:69:F5:03:43:B4:6D:B3:A4` |
+| Amazon Root CA 4 | 2040-05-26 | `E3:5D:28:41:9E:D0:20:25:CF:A6:90:38:CD:62:39:62:45:8D:A5:C6:95:FB:DE:A3:C2:2B:0B:FB:25:89:70:92` |
+| Starfield Services Root CA - G2 | 2037-12-31 | `56:8D:69:05:A2:C8:87:08:A4:B3:02:51:90:ED:CF:ED:B1:97:4A:60:6A:13:C6:E5:29:0F:CB:2A:E6:3E:DA:B5` |
+
+**Nothing but certificates may be in the file.** libwebsockets parses it
+itself, and a comment line above the first certificate made it log
+`d2i_X509 failed` once per run. KVS signaling verifies against this file
+alone: with an unrelated root in its place (ISRG Root X1) the channel lookups
+fail with "unable to get local issuer certificate". The IoT credentials
+request (producer-c's) trusts the operating system's roots as well as this
+file, so it verifies either way.
 
 ## What was measured (WSL, 2026-12-03)
 
 - A doorbell started from nothing: live in **3.6-4.8 s** (lookups ~1 s, join
-  1.8-3.3 s, connected 0.9-1.5 s after the offer), 17 of 19 runs. Two failed
-  ICE and rejoined; one join took 14 s (the SDK waits 6 s for the offer, then
-  asks again).
+  1.8-3.3 s, connected 1.0-2.1 s after the offer). One join in about fifteen
+  took 14 s (the SDK waits 6 s for the offer, then asks again).
+- **The storage session often sends its ICE candidate before its offer** -
+  in every one of ten runs in a row. An early version cleared the queue of
+  early candidates when the offer arrived, so the one candidate was lost and
+  ICE failed after its timeout; that was every ICE failure seen in WSL (up to
+  5 runs in 8). Since the fix, 10 of 10. kvs_link keeps early candidates
+  until the offer and clears them only when a new join starts.
 - A viewer joining a live doorbell: first frame **1.7 s** after the join call,
   0.1 s after connecting. A viewer that joins *before* the doorbell is live is
   connected and then dropped, so the server joins viewers only after the

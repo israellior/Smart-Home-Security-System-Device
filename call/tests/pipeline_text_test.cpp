@@ -119,6 +119,14 @@ TEST(Pipeline, TheSpeakerNeitherWaitsToPrerollNorSyncs) {
   EXPECT_TRUE(has(d, "level name=talklevel")) << d;
 }
 
+// The WM8960 opened as hw: refuses mono, so nothing may pin the format on the
+// way to it - found on the Pi, where pinning it failed the speaker pipeline.
+TEST(Pipeline, NothingPinsTheFormatOnTheWayToTheSpeaker) {
+  const std::string d = playback_description(camera());
+  EXPECT_FALSE(has(d, "audio/x-raw")) << d;
+  EXPECT_TRUE(has(d, "opusdec plc=true ! audioconvert ! audioresample ! webrtcechoprobe")) << d;
+}
+
 TEST(Pipeline, ANullSpeakerMeasuresButPlaysNothing) {
   Options o = camera();
   o.talkback = Talkback::Null;

@@ -15,6 +15,12 @@ constexpr auto kMinInterval = std::chrono::milliseconds(250);
 BitrateController::BitrateController(int min_kbps, int start_kbps, int max_kbps)
     : min_(min_kbps), max_(max_kbps), current_(std::clamp(start_kbps, min_kbps, max_kbps)) {}
 
+void BitrateController::begin(std::chrono::steady_clock::time_point now) {
+  average_loss_ = 0.0;
+  last_change_.reset();
+  warm_until_ = now + kWarmUp;
+}
+
 std::optional<int> BitrateController::on_feedback(std::chrono::steady_clock::time_point now,
                                                   uint64_t tx_packets, uint64_t rx_packets,
                                                   double delay_trend_ms) {
@@ -22,6 +28,9 @@ std::optional<int> BitrateController::on_feedback(std::chrono::steady_clock::tim
   const double loss = tx_packets > 0 ? 100.0 * static_cast<double>(lost) / static_cast<double>(tx_packets) : 0.0;
   average_loss_ = kLossWeight * loss + (1.0 - kLossWeight) * average_loss_;
 
+  if (warm_until_ && now < *warm_until_) {
+    return std::nullopt;
+  }
   if (last_change_ && now - *last_change_ < kMinInterval) {
     return std::nullopt;
   }

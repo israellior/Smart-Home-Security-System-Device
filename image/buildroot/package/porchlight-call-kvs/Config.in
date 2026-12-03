@@ -1,0 +1,35 @@
+config BR2_PACKAGE_PORCHLIGHT_CALL_KVS
+	bool "porchlight-call-kvs"
+	# The camera, the card and GStreamer come with the recorder; the call
+	# reuses all of them, and the recorder's x264.
+	depends on BR2_PACKAGE_PORCHLIGHT_RECORDER
+	depends on BR2_INSTALL_LIBSTDCPP
+	depends on BR2_TOOLCHAIN_HAS_THREADS
+	select BR2_PACKAGE_KVS_WEBRTC_SDK
+	# appsink and appsrc: encoded frames between GStreamer and the SDK.
+	select BR2_PACKAGE_GST1_PLUGINS_BASE_PLUGIN_APP
+	# opusenc and opusdec. The LiveKit SDK encoded Opus itself; here
+	# GStreamer does, both ways.
+	select BR2_PACKAGE_GST1_PLUGINS_BASE_PLUGIN_OPUS
+	select BR2_PACKAGE_GST1_PLUGINS_BASE_PLUGIN_AUDIOCONVERT
+	select BR2_PACKAGE_GST1_PLUGINS_BASE_PLUGIN_AUDIORESAMPLE
+	select BR2_PACKAGE_GST1_PLUGINS_BASE_PLUGIN_VIDEOCONVERTSCALE
+	# --video test and --audio test, for checking the call without a camera.
+	select BR2_PACKAGE_GST1_PLUGINS_BASE_PLUGIN_VIDEOTESTSRC
+	select BR2_PACKAGE_GST1_PLUGINS_BASE_PLUGIN_AUDIOTESTSRC
+	# textoverlay: the clock on the picture. Pango needs a font to draw it.
+	select BR2_PACKAGE_GST1_PLUGINS_BASE_PLUGIN_PANGO
+	select BR2_PACKAGE_DEJAVU
+	# level: the talk-back meter that says audio reached the speaker branch.
+	select BR2_PACKAGE_GST1_PLUGINS_GOOD_PLUGIN_LEVEL
+	# webrtcdsp and webrtcechoprobe: echo cancellation, mic against speaker.
+	select BR2_PACKAGE_GST1_PLUGINS_BAD_PLUGIN_WEBRTCDSP
+	help
+	  porchlight-call, the live call through Amazon KVS WebRTC in
+	  Multi-viewer mode (call/ in this repository). Installed beside
+	  webrtc-video.py while the server moves doorbells from LiveKit
+	  one at a time.
+
+comment "porchlight-call-kvs needs porchlight-recorder and a C++ toolchain w/ threads"
+	depends on !BR2_PACKAGE_PORCHLIGHT_RECORDER || !BR2_INSTALL_LIBSTDCPP || \
+		!BR2_TOOLCHAIN_HAS_THREADS

@@ -144,7 +144,7 @@ class KvsLink {
 
   std::atomic<uint64_t> frames_sent_{0}, frames_not_live_{0}, send_errors_{0}, offers_{0},
       connections_{0}, candidates_in_{0}, candidates_out_{0}, talk_frames_{0},
-      host_candidates_skipped_{0}, relay_candidates_out_{0};
+      host_candidates_skipped_{0}, relay_candidates_out_{0}, early_candidates_seen_{0};
   bool initialized_ = false;
 };
 

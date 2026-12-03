@@ -97,6 +97,8 @@ class Media {
   std::atomic<uint64_t> talk_frames_{0};
   std::atomic<uint64_t> talk_bytes_{0};
   std::atomic<uint64_t> keyframe_requests_{0};
+  // Set when the speaker pipeline fails: talk-back stops, the call does not.
+  std::atomic<bool> talk_off_{false};
   mutable std::mutex level_lock_;
   std::optional<double> talk_level_db_;
   std::mutex keyframe_lock_;

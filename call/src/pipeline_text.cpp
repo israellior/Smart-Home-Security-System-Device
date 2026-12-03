@@ -117,7 +117,12 @@ std::string playback_description(const Options& o) {
       R"( caps="audio/x-opus,channel-mapping-family=0,rate=48000,channels=2")"
       " ! queue max-size-time=200000000"
       " ! opusdec plc=true";
-  d += std::format(" ! audioconvert ! audioresample ! {}", kAudioCaps);
+  // No caps pinned between here and the card: the converters negotiate what
+  // the card takes. The WM8960, opened directly as hw:, refuses mono - pinning
+  // it, as the capture side is, failed on the Pi with "Internal data stream
+  // error" the moment the first frame arrived. webrtc-video.py left this open
+  // for the same reason.
+  d += " ! audioconvert ! audioresample";
   if (uses_echo_cancel(o)) {
     // What the speaker is about to play, shown to the canceller so it can take
     // it back out of the microphone beside it.
