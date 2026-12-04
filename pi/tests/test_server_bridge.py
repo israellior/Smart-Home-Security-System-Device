@@ -344,6 +344,58 @@ class BridgeDispatchTest(unittest.TestCase):
         self.bridge.on_message(None, "viewer-requested", {"type": "viewer-requested", "peer": 7})
         self.assertEqual(self.emitted, [{"type": "viewer-requested", "peer": 7}])
 
+    def test_a_kvs_cue_reaches_the_daemon_with_its_channel_whole(self):
+        video = {"channel": "porchlight-porch-9", "region": "eu-west-1",
+                 "credentialsEndpoint": "abc.credentials.iot.eu-west-1.amazonaws.com",
+                 "roleAlias": "porchlight-doorbell-video"}
+        self.bridge.on_message(None, "viewer-requested", {"type": "viewer-requested", "peer": "kvs", "video": video})
+        self.assertEqual(self.emitted, [{"type": "viewer-requested", "peer": "kvs", "video": video}])
+
+    def test_call_end_goes_to_the_daemon(self):
+        self.bridge.on_message(None, "call-end", {"type": "call-end"})
+        self.assertEqual(self.emitted, [{"type": "call-end"}])
+
+
+class FromDaemonTest(unittest.TestCase):
+    """What the bridge does with a line from the daemon."""
+
+    def setUp(self):
+        self.bridge = Bridge("https://example.invalid", "porch-9", "pl_porch-9_x", iot_dir="/nonexistent")
+        self.sent = []
+        self.up = True
+        self.bridge.send = lambda message: self.up and (self.sent.append(message) or True)
+
+    def test_the_calls_state_goes_to_the_server_as_it_is(self):
+        self.bridge.from_daemon({"type": "call-status", "state": "live", "session": "412.1"})
+        self.assertEqual(self.sent, [{"type": "call-status", "state": "live", "session": "412.1"}])
+
+    def test_a_state_that_could_not_be_said_is_not_kept(self):
+        self.up = False
+        self.bridge.from_daemon({"type": "call-status", "state": "live", "session": "412.1"})
+        self.up = True
+        self.bridge.from_daemon({"type": "call-status", "state": "down"})
+        self.assertEqual(self.sent, [{"type": "call-status", "state": "down"}])
+
+    def test_an_alert_carries_the_device_id_and_is_awaited(self):
+        self.bridge.from_daemon({"type": "event", "eventId": "e1", "kind": "ring"})
+        self.assertEqual(self.sent[0]["deviceId"], "porch-9")
+        self.assertTrue(self.bridge.acks.admit({"eventId": "e1", "kind": "ring", "ok": True}))
+
+    def test_anything_else_stays_here(self):
+        self.bridge.from_daemon({"type": "reboot"})
+        self.assertEqual(self.sent, [])
+
+
+class HelloTest(unittest.TestCase):
+    def tearDown(self):
+        bridge_module.KVS_CALL = False
+
+    def test_kvs_calls_are_offered_only_when_the_daemon_says_the_program_is_there(self):
+        self.assertFalse(bridge_module.capabilities()["kvsCall"])
+        bridge_module.KVS_CALL = True
+        self.assertTrue(bridge_module.capabilities()["kvsCall"])
+        self.assertEqual(bridge_module.iot_hello()["type"], "hello")
+
 
 original_emit = bridge_module.emit
 

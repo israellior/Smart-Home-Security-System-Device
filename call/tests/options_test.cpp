@@ -104,6 +104,17 @@ TEST(Options, ChoicesAreChecked) {
   EXPECT_EQ(off.options->audio, AudioSource::None);
 }
 
+// porchlightd hands over a pipe for the call's state; the standard streams
+// are not one, and with none given nobody is told.
+TEST(Options, TheStatusLineIsADescriptorOfItsOwn) {
+  EXPECT_EQ(parse_options(call_args()).options->status_fd, -1);
+  const ParseResult r = with({"--status-fd", "3"});
+  ASSERT_TRUE(r.options) << r.error;
+  EXPECT_EQ(r.options->status_fd, 3);
+  EXPECT_FALSE(with({"--status-fd", "1"}).options);
+  EXPECT_FALSE(with({"--status-fd", "three"}).options);
+}
+
 TEST(Options, UnknownAndIncompleteArgumentsSayWhich) {
   ParseResult r = with({"--colour", "red"});
   EXPECT_NE(r.error.find("--colour"), std::string::npos);

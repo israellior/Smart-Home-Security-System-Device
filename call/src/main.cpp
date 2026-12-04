@@ -6,12 +6,16 @@
 // webrtc-video.py it never sees who is watching, and never decides on its own
 // that the call is over.
 
+#include <fcntl.h>
 #include <gst/gst.h>
+#include <unistd.h>
 
 #include <atomic>
+#include <cerrno>
 #include <chrono>
 #include <csignal>
 #include <cstdio>
+#include <cstring>
 #include <string>
 #include <thread>
 #include <vector>
@@ -40,7 +44,48 @@ void install_signals() {
   sigemptyset(&action.sa_mask);
   sigaction(SIGTERM, &action, nullptr);
   sigaction(SIGINT, &action, nullptr);
+  // A daemon that has stopped reading the status line costs that line, not
+  // the call.
+  std::signal(SIGPIPE, SIG_IGN);
 }
+
+// What porchlightd hears of the call, on the descriptor it handed over:
+// "live <session>" once a storage session is up, "down" when it is lost. The
+// daemon passes both to the server, which joins viewers only to a live
+// doorbell, and joins every one again when the session changes - so the
+// session names one join (this process, and which of its joins), and the
+// same session said twice is not mistaken for a rejoin.
+class StatusLine {
+ public:
+  explicit StatusLine(int fd) : fd_(fd) {
+    // Never waits: a line that cannot be written now is not worth stalling a
+    // call for.
+    if (fd_ >= 0) ::fcntl(fd_, F_SETFL, ::fcntl(fd_, F_GETFL) | O_NONBLOCK);
+  }
+
+  void update(LinkState state) {
+    if (fd_ < 0 || state == last_) return;
+    const bool was_live = last_ == LinkState::Live;
+    last_ = state;
+    if (state == LinkState::Live) {
+      say("live " + std::to_string(::getpid()) + "." + std::to_string(++joins_));
+    } else if (was_live) {
+      say("down");
+    }
+  }
+
+ private:
+  void say(const std::string& text) {
+    const std::string line = text + "\n";
+    if (::write(fd_, line.data(), line.size()) < 0) {
+      std::printf("status: could not tell the daemon '%s': %s\n", text.c_str(), std::strerror(errno));
+    }
+  }
+
+  int fd_;
+  LinkState last_ = LinkState::Joining;
+  unsigned joins_ = 0;
+};
 
 // Every two seconds, what crossed each boundary since the last report. A
 // track can look healthy while nothing moves; this is how that is ruled out.
@@ -159,6 +204,7 @@ int run_call(const Options& options) {
     report.begin(media.counters(), &counted);
   }
   auto next_report = Clock::now() + std::chrono::seconds(2);
+  StatusLine status(options.status_fd);
   int code = kExitOk;
   while (!g_stop) {
     if (auto failure = media.poll()) {
@@ -172,6 +218,7 @@ int run_call(const Options& options) {
       code = kExitMedia;
       break;
     }
+    status.update(link.state());
     if (Clock::now() >= next_report) {
       const LinkCounters counted = link.counters();
       const char* state = link.state() == LinkState::Live      ? "live"

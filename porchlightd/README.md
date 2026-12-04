@@ -3,9 +3,11 @@
 The device-side control daemon for Porchlight. It decides what the doorbell
 does — chime, alert, record, call — and carries none of the media itself.
 
-The live call is a **separate program**, `webrtc-video.py`, with its own
-pipeline. This daemon starts it and learns that it stopped, and that is the
-whole interface — there is no socket between them and nothing to say on one.
+The live call is a **separate program** with its own pipeline:
+`porchlight-call` (`call/`, through Amazon KVS) when the server names a KVS
+channel, `webrtc-video.py` (LiveKit) otherwise. This daemon starts it, stops a
+KVS call when told, hears a KVS call's state on a pipe, and learns that it
+stopped — there is no socket between them.
 
 It no longer has a WebSocket of its own either. The call publishes to LiveKit,
 so the script fetches its own short-lived tokens with the device credential and
@@ -57,6 +59,7 @@ gave it away, which is why the child's output is not redirected.
 | 7 | The same against the real `/api/clips/...` | next, and not ours alone |
 | — | Camera: real footage in the clips | **done 2026-09-22** |
 | — | Media: `viewer-requested` really starts a call | **done 2026-09-22, untested on hardware** |
+| — | The call through KVS: `porchlight-call`, ended by the server | **done 2026-12-04** — first call through the app on porch-2 |
 | — | LED, button, PIR | **written 2026-09-23 — never run on the Pi** |
 | — | Provisioning, and surviving a network that comes and goes | **written 2026-09-25 — never run on the Pi** |
 
@@ -80,6 +83,22 @@ The call ends by itself — it is the half that can see who is in the room — a
 the process exiting is the only thing this side ever observes. Every viewer it
 was started for gets one `CallEnded` then, because a viewer left in the core's
 set keeps the LED on `live` and holds back every clip upload.
+
+**The call through KVS (2026-12-04).** When `viewer-requested` carries `video`,
+`StartCall` runs `media.call_program` (`/usr/bin/porchlight-call`) to that
+channel instead; [`tests/media_test.cpp`](tests/media_test.cpp) has its command
+line and [`tests/call_test.cpp`](tests/call_test.cpp) the rules
+(`KvsCall.*`). It differs from the LiveKit call in the one way that matters:
+its only peer is AWS's storage session, so **it cannot see who is watching and
+never ends by itself**. The core ends it — on the server's `call-end`, or
+`Policy::call_keepalive` (150 s) after the last `viewer-requested`, which the
+server repeats every minute while anyone watches. It is handed a pipe as fd 3
+and writes `live <session>` and `down` there; those become `CallStatus`, then
+`ReportCallStatus`, then `up/call-status`, and its exit adds `ended`. Every
+`viewer-requested` while it is live is answered with the session again, so a
+restarted server learns it. A request that lands while it is stopping starts it
+again once it has exited. The bridge offers the server `kvsCall` only if
+`call_program` is executable. See [`docs/protocol.md`](docs/protocol.md).
 
 **The camera (2026-09-22).** `recorder.video_source: "libcamera"` now records a
 real Camera Module 3 Wide instead of `videotestsrc`, and the example config is

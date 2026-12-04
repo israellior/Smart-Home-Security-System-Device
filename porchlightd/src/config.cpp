@@ -359,6 +359,7 @@ Config load_config(const std::filesystem::path& path) {
   const Section media = root.section("media");
   cfg.media.python = media.string_or("python", cfg.media.python.string());
   cfg.media.script = media.string_or("script", cfg.media.script.string());
+  cfg.media.call_program = media.string_or("call_program", cfg.media.call_program.string());
   cfg.media.video_source = media.one_of("video_source", cfg.media.video_source,
                                         {"camera", "test"});
   cfg.media.width = media.int_or("width", cfg.media.width);

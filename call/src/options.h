@@ -69,6 +69,9 @@ struct Options {
   std::chrono::seconds dry_run_seconds{10};
   // The SDK's own: 1 verbose ... 4 warn ... 7 silent.
   int log_level = 4;
+  // Where porchlightd listens for how the call is: "live <session>" and
+  // "down", a line each (see StatusLine in main.cpp). -1: nobody listens.
+  int status_fd = -1;
 
   // The files inside iot_dir - the bridge's names, not ours.
   std::string certificate_path() const { return iot_dir + "/certificate.pem"; }

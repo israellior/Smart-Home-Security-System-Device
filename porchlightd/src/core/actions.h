@@ -1,6 +1,7 @@
 #pragma once
 
 #include <chrono>
+#include <optional>
 #include <string>
 #include <variant>
 
@@ -67,13 +68,21 @@ struct DiscardClip {
   std::string path;
 };
 
+// `video` set: porchlight-call, to that KVS channel. Absent: webrtc-video.py.
 struct StartCall {
   PeerId peer;
+  std::optional<VideoTarget> video = std::nullopt;
 };
 
 struct StopCall {};
 
+// The KVS call's state, for the server.
+struct ReportCallStatus {
+  CallState state = CallState::Down;
+  std::string session;
+};
+
 using Action = std::variant<SetLed, PlayChime, SendAlert, StartRecording, StopRecording, UploadClip,
-                            DiscardClip, StartCall, StopCall>;
+                            DiscardClip, StartCall, StopCall, ReportCallStatus>;
 
 }  // namespace porch

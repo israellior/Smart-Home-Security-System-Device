@@ -83,6 +83,14 @@ Every two seconds it prints what crossed each boundary: frames encoded, sent,
 made while nobody could receive them, a viewer's voice frames and their level.
 Exit codes: 0 stopped, 1 configuration (will fail the same way again), 2 media.
 
+**`--status-fd N`** is how porchlightd hears the call's state: a line on that
+descriptor whenever it changes - `live <session>` once a storage session is
+up, `down` when it is lost. The session is `<pid>.<join>`, so the server can
+tell a rejoin (after which every viewer must join again) from the same session
+said twice. Non-blocking, and SIGPIPE is ignored: a daemon that has stopped
+reading costs a line, never the call. porchlightd passes a pipe as fd 3, so the
+log stays on stdout. In a shell: `porchlight-call … --status-fd 3 3>status.txt`.
+
 ## The trusted roots
 
 `kvs-roots.pem` holds Amazon Root CA 1-4 and Starfield Services Root G2,
@@ -108,6 +116,27 @@ alone: with an unrelated root in its place (ISRG Root X1) the channel lookups
 fail with "unable to get local issuer certificate". The IoT credentials
 request (producer-c's) trusts the operating system's roots as well as this
 file, so it verifies either way.
+
+## On porch-2, run by porchlightd (2026-12-04)
+
+The first call through the app, porchlightd and the bridge from `/data` by hand:
+`viewer-requested` to live in **4.1 s** (joined 2.8 s, live 1.4 s after the
+offer), the picture about 2 s later. 30 fps, the bitrate between 1.0 and 2.1
+Mbps with up to 2.7% loss on the house Wi-Fi; a viewer's voice at -23 dB on the
+speaker; `call-end` stopped it in about a second.
+
+**A viewer must send audio before it gets anything.** The storage session sent
+a viewer that offered to send audio but sent none nothing at all - no picture,
+no sound - for as long as it waited (30 s); with silence on its sender, both
+arrived within two seconds. The app's viewer sends Web Audio silence whenever
+it is not talking (`src/lib/kvsViewer.js` in the app repo). A test viewer that
+answers receive-only gets the picture without this - which is how the WSL
+measurements below missed it.
+
+**The server's role needs `GetDataEndpoint` on the stream** to join a viewer:
+AWS checks `DescribeStream` and `GetDataEndpoint` on the stream for
+`JoinStorageSessionAsViewer`, as well as the channel. The spike ran as an
+administrator and never saw it.
 
 ## What was measured (WSL, 2026-12-03)
 

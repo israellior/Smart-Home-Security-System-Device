@@ -24,11 +24,12 @@ using nlohmann::json;
 }  // namespace
 
 BridgeServerLink::BridgeServerLink(Reactor& reactor, EventSink sink, ServerConfig config,
-                                   std::string device_id)
+                                   std::string device_id, bool kvs_call)
     : reactor_(reactor),
       sink_(std::move(sink)),
       config_(std::move(config)),
       device_id_(std::move(device_id)),
+      kvs_call_(kvs_call),
       restart_backoff_(config_.restart_backoff_initial, config_.restart_backoff_max) {
   reactor_.watch(ack_timer_.fd(), [this] {
     ack_timer_.drain();
@@ -94,12 +95,16 @@ void BridgeServerLink::try_spawn() {
     schedule_restart();
     return;
   }
-  bridge_ = spawn_child_with_pipes({
+  std::vector<std::string> args{
       config_.bridge_path.string(),
       "--url", config_.base_url,
       "--device-id", device_id_,
       "--credential-file", config_.credential_path.string(),
-  });
+  };
+  if (kvs_call_) {
+    args.push_back("--kvs-call");
+  }
+  bridge_ = spawn_child_with_pipes(args);
   if (bridge_.pid < 0) {
     log(Level::Error, "server", "cannot start {}: {}", config_.bridge_path.string(),
         std::strerror(errno));
@@ -259,9 +264,47 @@ void BridgeServerLink::handle_line(const std::string& line) {
     sink_(AlertResult{id, kind, ok ? AlertOutcome::Delivered : AlertOutcome::Rejected});
   } else if (type == "viewer-requested") {
     const json peer = message.value("peer", json{});
-    sink_(ViewerRequested{peer.is_string() ? peer.get<std::string>() : peer.dump()});
+    ViewerRequested request{peer.is_string() ? peer.get<std::string>() : peer.dump(), std::nullopt};
+    // Where a KVS call goes. All four or none: a call to half an address
+    // fails in porchlight-call's checks, which say which part, but a
+    // doorbell that said kvsCall should never be sent half of one.
+    const json video = message.value("video", json{});
+    if (video.is_object()) {
+      const auto field = [&video](const char* name) {
+        const json value = video.value(name, json{});
+        return value.is_string() ? value.get<std::string>() : std::string{};
+      };
+      VideoTarget target{field("channel"), field("region"), field("credentialsEndpoint"),
+                         field("roleAlias")};
+      if (!target.channel.empty() && !target.region.empty() &&
+          !target.credentials_endpoint.empty() && !target.role_alias.empty()) {
+        request.video = std::move(target);
+      } else {
+        log(Level::Warn, "server", "viewer-requested named a KVS channel only in part; ignoring it");
+        return;
+      }
+    }
+    sink_(std::move(request));
+  } else if (type == "call-end") {
+    sink_(CallEndRequested{});
   } else {
     log(Level::Debug, "server", "ignoring {} from the bridge", type);
+  }
+}
+
+void BridgeServerLink::send_call_status(const ReportCallStatus& status) {
+  if (bridge_.pid < 0 || !bridge_.to_child.valid()) {
+    return;
+  }
+  json frame{{"type", "call-status"}, {"state", to_string(status.state)}};
+  if (!status.session.empty()) {
+    frame["session"] = status.session;
+  }
+  const std::string line = frame.dump() + "\n";
+  const ssize_t written = ::write(bridge_.to_child.get(), line.data(), line.size());
+  if (written != static_cast<ssize_t>(line.size())) {
+    log(Level::Warn, "server", "could not hand the call's state to the bridge: {}",
+        written < 0 ? std::strerror(errno) : "short write");
   }
 }
 

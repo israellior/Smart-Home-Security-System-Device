@@ -34,6 +34,17 @@ struct PipedChild {
 
 PipedChild spawn_child_with_pipes(const std::vector<std::string>& args);
 
+// A child with one pipe of its own besides the standard streams: the write
+// end is the child's descriptor `fd` and the read end is ours, non-blocking,
+// at EOF once the child has gone. For porchlight-call's status line, which
+// must not share stdout with its log.
+struct StatusChild {
+  pid_t pid = -1;
+  UniqueFd status;  // watch this for readability
+};
+
+StatusChild spawn_child_with_status(const std::vector<std::string>& args, int fd);
+
 // The child's exit as a readable descriptor, so the reactor can wait for it
 // the way it waits for everything else. Invalid on failure, with errno set.
 UniqueFd watch_child(pid_t pid);

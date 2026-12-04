@@ -79,6 +79,7 @@
   "media": {
     "python": "/opt/porchlight/venv/bin/python3",
     "script": "/usr/local/lib/porchlight/webrtc-video.py",
+    "call_program": "/usr/bin/porchlight-call",
     "video_source": "camera",
     "width": 640,
     "height": 360,

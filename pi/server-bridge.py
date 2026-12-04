@@ -323,6 +323,13 @@ def faces_hello():
     return {"model": model, "revision": revision}
 
 
+# Whether this doorbell can run its live calls through Amazon KVS. porchlightd
+# says so with --kvs-call when porchlight-call is installed, and the server
+# then sends viewer-requested with the channel to join - so a doorbell must
+# never say it without the program to do it.
+KVS_CALL = False
+
+
 def capabilities():
     """What this device is running and what it can do - every hello carries
     it, so the server learns how an update went from the hello after the
@@ -332,6 +339,7 @@ def capabilities():
         "version": installed_version(),
         "updater": can_update(),
         "wifi": can_change_wifi(),
+        "kvsCall": KVS_CALL,
         "setupSsid": setup_ssid(),
     }
     faces = faces_hello()
@@ -1070,7 +1078,12 @@ class Bridge:
                 note(f"dropped an ack that is not for the alert in flight: {message.get('eventId')}")
         elif kind == "viewer-requested":
             # Safe twice: a second while a call runs changes nothing, and the
-            # server gives it thirty seconds to live.
+            # server gives it thirty seconds to live. On KVS it carries the
+            # channel, and comes every minute while anyone watches.
+            emit(message)
+        elif kind == "call-end":
+            # The last viewer of a KVS call has gone. Safe twice as well: the
+            # daemon stops a call once.
             emit(message)
         elif kind == "update":
             self.start_update(message)
@@ -1340,6 +1353,28 @@ class Bridge:
         if frame is not None and self.send(frame):
             self.faces_unsent = None
 
+    def from_daemon(self, message):
+        """One message from the daemon, for the server."""
+        kind = message.get("type")
+        if kind == "event":
+            # The connection is authoritative about who we are, but
+            # sending it keeps the logs readable on both ends.
+            message["deviceId"] = self.device_id
+            # Before sending: the ack can come back before send returns.
+            self.acks.sent(message)
+            if not self.send(message):
+                # No ack will ever arrive for this one, and the core treats
+                # silence as retryable. That is exactly right.
+                note(f"not sent, link is down: {message.get('eventId')}")
+        elif kind == "call-status":
+            # How the KVS call stands. Never kept for later: a state that could
+            # not be said now is stale by the time it could, and the daemon
+            # says it again in answer to the server's next viewer-requested.
+            if not self.send(message):
+                note(f"call {message.get('state')} not said, link is down")
+        else:
+            note(f"ignoring command {kind}")
+
     def read_stdin(self):
         """Lines from the daemon. EOF means the daemon is gone; so are we."""
         for line in sys.stdin:
@@ -1351,19 +1386,8 @@ class Bridge:
             except ValueError:
                 note(f"ignoring unparseable line: {line[:120]}")
                 continue
-
-            if message.get("type") == "event":
-                # The connection is authoritative about who we are, but
-                # sending it keeps the logs readable on both ends.
-                message["deviceId"] = self.device_id
-                # Before sending: the ack can come back before send returns.
-                self.acks.sent(message)
-                if not self.send(message):
-                    # No ack will ever arrive for this one, and the core treats
-                    # silence as retryable. That is exactly right.
-                    note(f"not sent, link is down: {message.get('eventId')}")
-            else:
-                note(f"ignoring command {message.get('type')}")
+            if isinstance(message, dict):
+                self.from_daemon(message)
 
         note("stdin closed; exiting")
         self.stop = True
@@ -1386,7 +1410,11 @@ def main():
                         help="make the MQTT connection once, report, and exit")
     parser.add_argument("--iot-certificate", action="store_true",
                         help="ask the server for an IoT Core certificate now, keep it, and exit")
+    parser.add_argument("--kvs-call", action="store_true",
+                        help="porchlight-call is installed: offer the server KVS calls in the hello")
     options = parser.parse_args()
+    global KVS_CALL
+    KVS_CALL = options.kvs_call
 
     url = check_url(options.url)
     credential = read_credential(options.credential_file)

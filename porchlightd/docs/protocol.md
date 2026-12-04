@@ -9,7 +9,7 @@ Two channels, because they have different failure modes:
 
 | | carries | transport |
 |---|---|---|
-| `BridgeServerLink` | alerts out, viewer requests in | MQTT through AWS IoT Core — `pi/server-bridge.py` holds it |
+| `BridgeServerLink` | alerts and the call's state out, viewer requests in | MQTT through AWS IoT Core — `pi/server-bridge.py` holds it |
 | `ScriptUploader` | the MP4 | a separate HTTPS request per clip |
 
 An alert must arrive in under a second and is small. A clip is megabytes and can
@@ -20,9 +20,10 @@ wait. Putting them on one channel would let an upload delay a doorbell.
 **The device holds exactly one connection to the server: the bridge's MQTT
 connection to AWS IoT Core.** The certificate it was made with says which
 doorbell it is, and IoT Core's policy lets it use that doorbell's own topics and
-nothing else, so there are no roles and no sign-in message. `webrtc-video.py`
-has no connection to us at all: it POSTs for its LiveKit tokens with the device
-credential and negotiates with LiveKit directly.
+nothing else, so there are no roles and no sign-in message. The call has no
+connection to us at all: `porchlight-call` gets AWS credentials from the same
+IoT certificate and talks to Amazon KVS; `webrtc-video.py`, on a doorbell still
+on LiveKit, POSTs for its tokens with the device credential.
 
 Before release-24 (2026-12-02) the link was the app server's signaling
 WebSocket, signed in as `role: "device"` with the credential. Release-24 moved
@@ -59,8 +60,8 @@ nothing.
 The type is in the topic as well as in the body, and the topic is what counts:
 
 ```
-porchlight/<deviceId>/up/<type>     doorbell → server: event, hello, link, update-status, wifi-*, faces-status
-porchlight/<deviceId>/down/<type>   server → doorbell: event-ack, viewer-requested, update, wifi-*, faces-sync, removed
+porchlight/<deviceId>/up/<type>     doorbell → server: event, hello, link, update-status, wifi-*, faces-status, call-status
+porchlight/<deviceId>/down/<type>   server → doorbell: event-ack, viewer-requested, call-end, update, wifi-*, faces-sync, removed
 ```
 
 - **Port 443, with the ALPN name `x-amzn-mqtt-ca`**, not 8883: to a firewall it
@@ -69,15 +70,18 @@ porchlight/<deviceId>/down/<type>   server → doorbell: event-ack, viewer-reque
 - **A persistent session.** Never a clean start, and the session outlives the
   connection by an hour, so the subscription to `down/#` survives a reconnect,
   and so does a command sent meanwhile — unless it expired first. The server
-  gives each command its own expiry: `viewer-requested` 30 s, `wifi-*` 60 s,
-  `update` and `faces-sync` ten minutes, `event-ack` and `removed` none.
+  gives each command its own expiry: `viewer-requested` and `call-end` 30 s,
+  `wifi-*` 60 s, `update` and `faces-sync` ten minutes, `event-ack` and
+  `removed` none.
 - **Keepalive 30 s**, so IoT Core declares a doorbell that lost power gone
   within 45 s. Presence comes from IoT Core's connect and disconnect events,
   not from anything the doorbell says.
 - **Subscribe, then hello.** The hello can make the server send the list of
   people at once, and on a first connection an answer that raced the
   subscription would be lost. The hello has no token, role or deviceId — only
-  what the device runs and can do.
+  what the device runs and can do: its version, `updater`, `wifi`, and
+  `kvsCall` when `porchlight-call` is installed (the daemon passes the bridge
+  `--kvs-call` only then).
 - **QoS 1 both ways**, except `link`, at QoS 0: a lost reading is replaced by
   the next. QoS 1 can deliver twice, so the bridge makes a repeat harmless: an
   `event-ack` passes once (see Alerts), an `update` to the version already
@@ -278,6 +282,54 @@ half that can see who is in the room, so it decides when the call is over and
 exits; the daemon learns that from a pidfd. A second `viewer-requested` while
 a call is running is nothing to act on — the Pi publishes one stream and
 LiveKit copies it out to as many viewers as there are.
+
+### Through Amazon KVS
+
+A doorbell whose hello said `kvsCall` gets its calls through KVS WebRTC in
+Multi-viewer mode, and then `viewer-requested` names where:
+
+```json
+{ "type": "viewer-requested", "peer": "kvs",
+  "video": { "channel": "porchlight-porch-2", "region": "eu-west-1",
+             "credentialsEndpoint": "<account>.credentials.iot.eu-west-1.amazonaws.com",
+             "roleAlias": "porchlight-doorbell-video" } }
+```
+
+All four or the message is ignored. The daemon runs `porchlight-call` to that
+channel as this doorbell's thing, with credentials from its IoT certificate
+through the role alias, which reaches `channel/` and `stream/porchlight-<thing>`
+alone. Nothing account-specific is in the image. `peer` names the call, not a
+person.
+
+The call's only peer is AWS's storage session, which copies the picture to up
+to three viewers and mixes their voices back — so **nothing on the doorbell can
+see who is watching, and the server decides when the call ends**:
+
+- **`viewer-requested` again every minute** while anyone is watching. The core
+  stops the call **150 seconds after the last one** (`Policy::call_keepalive`),
+  so two can be lost, and a server that has gone stops the call anyway.
+- **`call-end`**, ten seconds after the last viewer has gone: the call stops at
+  once. A call still waiting for the recorder is not started.
+- **A request while it is stopping** starts it again once it has let go of the
+  camera, rather than waiting for the next minute.
+
+The doorbell says how the call stands on `up/call-status`, which the server
+needs because a viewer joined to a doorbell that is not live yet is dropped:
+
+```json
+{ "type": "call-status", "state": "live", "session": "31926.1" }
+```
+
+`live` once a storage session is up, with a `session` naming that join
+(`porchlight-call`'s pid and which of its joins) — a new one means every viewer
+must join again; `down` while it rejoins; `ended` when the process has exited.
+**Every `viewer-requested` while it is live is answered with `live` again**, so
+a server that restarted learns the session from its next keepalive, not from a
+change that may never come. Best-effort: a state that cannot be sent now is not
+kept, because it would be stale by the time it could be.
+
+`porchlight-call` writes `live <session>` and `down` on a pipe of its own (fd 3,
+`--status-fd`), so its stdout stays the journal's; see `call/README.md`.
 
 ## Clip upload
 

@@ -61,6 +61,7 @@ Sound
 
 Staying up
   --reconnect-timeout S (60)  --dry-run-seconds S (10)  --log-level N (4)
+  --status-fd N            tell porchlightd "live <session>" and "down", a line each
 
 Exit codes: 0 stopped, 1 configuration (will fail the same way again), 2 media.
 )";
@@ -142,6 +143,8 @@ ParseResult parse_options(const std::vector<std::string>& args) {
       {"--reconnect-timeout", seconds_in(o.reconnect_timeout, 5, 3600)},
       {"--dry-run-seconds", seconds_in(o.dry_run_seconds, 1, 3600)},
       {"--log-level", int_in(o.log_level, 1, 7)},
+      // 0-2 are the standard streams, which are not for this.
+      {"--status-fd", int_in(o.status_fd, 3, 1023)},
   };
 
   for (size_t i = 0; i < args.size(); ++i) {

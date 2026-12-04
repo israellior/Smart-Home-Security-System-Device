@@ -169,5 +169,68 @@ TEST(MediaCommand, CarriesHowLongACallMayKeepTryingToRejoin) {
   EXPECT_EQ(value_of(command(media), "--reconnect-timeout"), "90");
 }
 
+// --- porchlight-call, for a call through KVS ---
+
+VideoTarget kvs_channel() {
+  return {"porchlight-porch-1", "eu-west-1", "abc.credentials.iot.eu-west-1.amazonaws.com",
+          "porchlight-doorbell-video"};
+}
+
+std::vector<std::string> call_command(const MediaConfig& media) {
+  return build_call_command(media, "porch-1", kvs_channel());
+}
+
+TEST(CallCommand, RunsPorchlightCallToTheServersChannelAsThisThing) {
+  const auto args = call_command(MediaConfig{});
+  EXPECT_EQ(args.front(), "/usr/bin/porchlight-call");
+  EXPECT_EQ(value_of(args, "--channel"), "porchlight-porch-1");
+  EXPECT_EQ(value_of(args, "--region"), "eu-west-1");
+  EXPECT_EQ(value_of(args, "--thing"), "porch-1");
+  EXPECT_EQ(value_of(args, "--credentials-endpoint"), "abc.credentials.iot.eu-west-1.amazonaws.com");
+  EXPECT_EQ(value_of(args, "--role-alias"), "porchlight-doorbell-video");
+}
+
+TEST(CallCommand, TellsTheCallWhereToSayHowItIs) {
+  EXPECT_EQ(value_of(call_command(MediaConfig{}), "--status-fd"), std::to_string(kCallStatusFd));
+}
+
+// The call's credentials come from the IoT certificate on this doorbell; the
+// device credential has no business on its command line, as a path or not.
+TEST(CallCommand, CarriesNoCredentialAndNothingOfLiveKits) {
+  const auto args = call_command(MediaConfig{});
+  EXPECT_FALSE(contains(args, "credential-file"));
+  EXPECT_FALSE(contains(args, "/etc/porchlight/credential"));
+  EXPECT_FALSE(has(args, "--url"));
+  EXPECT_FALSE(has(args, "--idle-timeout"));
+  EXPECT_FALSE(has(args, "--linger"));
+}
+
+TEST(CallCommand, TalkbackOffIsSaidRatherThanLeftOut) {
+  MediaConfig media;
+  media.talkback = false;
+  const auto args = call_command(media);
+  EXPECT_EQ(value_of(args, "--talkback"), "off");
+  EXPECT_FALSE(has(args, "--speaker-device"));
+  media.talkback = true;
+  EXPECT_EQ(value_of(call_command(media), "--talkback"), "alsa");
+}
+
+TEST(CallCommand, SendsOnlyWhatTheSourcesNeed) {
+  MediaConfig media;
+  media.video_source = "test";
+  media.audio_source = "none";
+  const auto args = call_command(media);
+  EXPECT_FALSE(has(args, "--focus"));
+  EXPECT_FALSE(has(args, "--mic-device"));
+  EXPECT_EQ(value_of(args, "--video"), "test");
+  EXPECT_EQ(value_of(args, "--audio"), "none");
+}
+
+TEST(CallCommand, ProgramComesFromTheConfig) {
+  MediaConfig media;
+  media.call_program = "/data/kvs-test/bin/porchlight-call";
+  EXPECT_EQ(call_command(media).front(), "/data/kvs-test/bin/porchlight-call");
+}
+
 }  // namespace
 }  // namespace porch
