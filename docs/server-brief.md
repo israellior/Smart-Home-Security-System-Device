@@ -159,6 +159,13 @@ process at a time and the recorder holds both — and then starts
 on it in either direction, no ack, and no "call ended". The device decides when
 the call is over, from the room, and simply stops publishing.
 
+**Through Amazon KVS it is the other way round** (a doorbell whose hello says
+`kvsCall`): `viewer-requested` carries `video` - the channel - every minute
+while anyone watches, `call-end` ends the call, and the doorbell reports
+`up/call-status` (`live` with a session, `down`, `ended`). The doorbell cannot
+see its viewers, so the server decides. The contract is in
+`porchlightd/docs/protocol.md`, "Through Amazon KVS".
+
 **`peer` is never sent anywhere.** The device keeps it only to know which
 viewer a later internal `CallEnded` belongs to. Send whatever identifies the
 viewer to you; the device treats it as an opaque string and a JSON number is

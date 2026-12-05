@@ -30,8 +30,10 @@ std::vector<Action> Core::handle(const Event& event, TimePoint now) {
   std::visit(overloaded{
                  [&](const ButtonPressed&) { on_button(now, out); },
                  [&](const MotionDetected&) { on_motion(now, out); },
-                 [&](const ViewerRequested& e) { on_viewer(e, out); },
+                 [&](const ViewerRequested& e) { on_viewer(e, now, out); },
                  [&](const CallEnded& e) { on_call_ended(e); },
+                 [&](const CallEndRequested&) { on_call_end_requested(out); },
+                 [&](const CallStatus& e) { on_call_status(e, out); },
                  [&](const RecordingFinished& e) { on_recording_finished(e, now, out); },
                  [&](const DetectionResult& e) { on_detection(e, now, out); },
                  [&](const UploadFinished& e) { on_upload_finished(e, now); },
@@ -47,6 +49,7 @@ std::vector<Action> Core::handle(const Event& event, TimePoint now) {
              event);
 
   check_verdict_deadline(now, out);
+  check_call_deadline(now, out);
   pump_alerts(now, out);
   pump_uploads(now, out);
   update_led(out);
@@ -70,6 +73,9 @@ std::optional<TimePoint> Core::next_deadline() const {
   consider(upload_retry_after_);
   if (recording_event_ && recording_event_->awaiting_verdict) {
     consider(recording_event_->verdict_due);
+  }
+  if (kvs_call_ && !kvs_call_stopping_) {
+    consider(kvs_call_until_);
   }
   return earliest;
 }
@@ -155,7 +161,7 @@ void Core::on_button(TimePoint now, std::vector<Action>& out) {
   trigger(Kind::Ring, now, viewers_.empty() && recording_ == RecordingState::Idle, out);
 }
 
-void Core::on_viewer(const ViewerRequested& event, std::vector<Action>& out) {
+void Core::on_viewer(const ViewerRequested& event, TimePoint now, std::vector<Action>& out) {
   if (shutting_down_) {
     return;
   }
@@ -165,21 +171,61 @@ void Core::on_viewer(const ViewerRequested& event, std::vector<Action>& out) {
     if (recording_event_) {
       recording_event_->cut_short = true;  // whatever comes back is not a full clip
     }
-    deferred_call_ = event.peer;
+    deferred_call_ = event;
     return;  // StartCall waits for RecordingFinished, not for StopRecording
   }
   if (recording_ == RecordingState::Stopping) {
-    deferred_call_ = event.peer;
+    deferred_call_ = event;
     return;
   }
-  start_call(event.peer, out);
+  start_call(event, now, out);
 }
 
 void Core::on_call_ended(const CallEnded& event) {
   viewers_.erase(event.peer);
-  if (deferred_call_ == event.peer) {
+  if (deferred_call_ && deferred_call_->peer == event.peer) {
     deferred_call_.reset();  // gave up while the recorder was still flushing
   }
+  if (viewers_.empty()) {
+    kvs_call_ = false;
+    kvs_call_until_.reset();
+    kvs_call_stopping_ = false;
+    live_session_.reset();
+  }
+}
+
+// Nobody is watching. A call still waiting on the recorder is not started at
+// all; a running one is asked to stop, and its exit ends it for the core.
+void Core::on_call_end_requested(std::vector<Action>& out) {
+  if (deferred_call_ && deferred_call_->video) {
+    deferred_call_.reset();
+  }
+  stop_kvs_call(out);
+}
+
+// Passed on whatever it says - the server decides what a state means - and
+// the live session kept for answering viewer-requested.
+void Core::on_call_status(const CallStatus& event, std::vector<Action>& out) {
+  if (event.state == CallState::Live) {
+    live_session_ = event.session;
+  } else {
+    live_session_.reset();
+  }
+  out.push_back(ReportCallStatus{event.state, event.session});
+}
+
+void Core::check_call_deadline(TimePoint now, std::vector<Action>& out) {
+  if (kvs_call_until_ && now >= *kvs_call_until_) {
+    stop_kvs_call(out);
+  }
+}
+
+void Core::stop_kvs_call(std::vector<Action>& out) {
+  if (!kvs_call_ || kvs_call_stopping_ || viewers_.empty()) {
+    return;
+  }
+  kvs_call_stopping_ = true;
+  out.push_back(StopCall{});
 }
 
 void Core::on_recording_finished(const RecordingFinished& event, TimePoint now,
@@ -214,7 +260,7 @@ void Core::on_recording_finished(const RecordingFinished& event, TimePoint now,
   }
 
   if (deferred_call_) {
-    start_call(*deferred_call_, out);
+    start_call(*deferred_call_, now, out);
     deferred_call_.reset();
   }
 }
@@ -370,9 +416,25 @@ void Core::check_verdict_deadline(TimePoint now, std::vector<Action>& out) {
   }
 }
 
-void Core::start_call(const PeerId& peer, std::vector<Action>& out) {
-  viewers_.insert(peer);
-  out.push_back(StartCall{peer});
+void Core::start_call(const ViewerRequested& request, TimePoint now, std::vector<Action>& out) {
+  const bool running = !viewers_.empty();
+  viewers_.insert(request.peer);
+  // Which kind of call it is is settled by whoever started it: a KVS request
+  // during a LiveKit call joins that call, as any second viewer does.
+  if (!running) {
+    kvs_call_ = request.video.has_value();
+  }
+  if (kvs_call_ && request.video) {
+    kvs_call_until_ = now + policy_.call_keepalive;
+    // Asked for again while stopping: the media side starts it again once the
+    // old one has let go of the camera, so it is not stopping any more.
+    kvs_call_stopping_ = false;
+  }
+  out.push_back(StartCall{request.peer, request.video});
+  // Already up: the server hears so now rather than at the next change.
+  if (running && kvs_call_ && live_session_) {
+    out.push_back(ReportCallStatus{CallState::Live, *live_session_});
+  }
 }
 
 void Core::pump_alerts(TimePoint now, std::vector<Action>& out) {

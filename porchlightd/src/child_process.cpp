@@ -145,6 +145,60 @@ PipedChild spawn_child_with_pipes(const std::vector<std::string>& args) {
   return child;
 }
 
+StatusChild spawn_child_with_status(const std::vector<std::string>& args, int fd) {
+  StatusChild child;
+  if (args.empty() || fd <= STDERR_FILENO) {
+    errno = EINVAL;
+    return child;
+  }
+
+  int ends[2];
+  if (::pipe2(ends, O_CLOEXEC) != 0) {
+    return child;
+  }
+  UniqueFd ours(ends[0]);
+  UniqueFd theirs(ends[1]);
+  // A dup2 onto itself would leave close-on-exec set, and the child would
+  // start without it. Moved out of the way first, in that one case.
+  if (theirs.get() == fd) {
+    const int moved = ::fcntl(theirs.get(), F_DUPFD_CLOEXEC, fd + 1);
+    if (moved < 0) {
+      return child;
+    }
+    theirs.reset(moved);
+  }
+
+  posix_spawn_file_actions_t actions;
+  if (::posix_spawn_file_actions_init(&actions) != 0) {
+    return child;
+  }
+  ::posix_spawn_file_actions_adddup2(&actions, theirs.get(), fd);
+
+  SpawnAttributes attr;
+  if (!attr.ok()) {
+    ::posix_spawn_file_actions_destroy(&actions);
+    return child;
+  }
+
+  std::vector<char*> argv = as_argv(args);
+  pid_t pid = -1;
+  const int failure =
+      ::posix_spawnp(&pid, argv[0], &actions, attr.get(), argv.data(), environ);
+  ::posix_spawn_file_actions_destroy(&actions);
+  if (failure != 0) {
+    errno = failure;
+    return child;
+  }
+
+  // Ours would otherwise never see EOF when the child exits.
+  theirs.reset();
+  ::fcntl(ours.get(), F_SETFL, O_NONBLOCK);
+
+  child.pid = pid;
+  child.status = std::move(ours);
+  return child;
+}
+
 UniqueFd watch_child(pid_t pid) {
   return UniqueFd(static_cast<int>(::syscall(SYS_pidfd_open, pid, 0u)));
 }

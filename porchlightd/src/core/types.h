@@ -35,6 +35,23 @@ enum class AlertOutcome { Delivered, Rejected, Failed };
 // for the cat.
 enum class Verdict { Person, NoPerson, Unknown };
 
+// Where a live call goes when this doorbell runs it through Amazon KVS: the
+// server's `video` in viewer-requested. Names, never credentials - the call
+// gets its own from this doorbell's IoT certificate.
+struct VideoTarget {
+  std::string channel;
+  std::string region;
+  std::string credentials_endpoint;
+  std::string role_alias;
+
+  bool operator==(const VideoTarget&) const = default;
+};
+
+// How a KVS call stands: what porchlight-call says on its status line, and
+// Ended once it has exited. Passed to the server, which joins viewers only to
+// a live doorbell.
+enum class CallState { Live, Down, Ended };
+
 inline const char* to_string(Kind kind) {
   switch (kind) {
     case Kind::Motion: return "motion";
@@ -75,9 +92,19 @@ inline const char* to_string(Verdict verdict) {
 }
 
 // So a failing test prints "ring" rather than an integer.
+inline const char* to_string(CallState state) {
+  switch (state) {
+    case CallState::Live: return "live";
+    case CallState::Down: return "down";
+    case CallState::Ended: return "ended";
+  }
+  return "?";
+}
+
 inline std::ostream& operator<<(std::ostream& out, Kind kind) { return out << to_string(kind); }
 inline std::ostream& operator<<(std::ostream& out, LedPattern p) { return out << to_string(p); }
 inline std::ostream& operator<<(std::ostream& out, AlertOutcome o) { return out << to_string(o); }
 inline std::ostream& operator<<(std::ostream& out, Verdict v) { return out << to_string(v); }
+inline std::ostream& operator<<(std::ostream& out, CallState s) { return out << to_string(s); }
 
 }  // namespace porch

@@ -62,6 +62,11 @@ struct Policy {
   // equivalent of alert_max_age here: an alert costs nothing to keep and a
   // clip costs megabytes, so the limit is size and the oldest go first.
   std::uintmax_t spool_max_bytes{512ull * 1024 * 1024};
+
+  // A KVS call ends this long after the last viewer-requested, if no call-end
+  // came first. The server says it every minute while anyone watches, so two
+  // can be lost; this is what ends a call whose call-end never arrived.
+  std::chrono::seconds call_keepalive{150};
 };
 
 }  // namespace porch

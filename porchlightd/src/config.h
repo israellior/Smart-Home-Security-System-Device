@@ -61,6 +61,10 @@ struct MediaConfig {
   // the script cannot import both halves of what it needs.
   std::filesystem::path python{"/opt/porchlight/venv/bin/python3"};
   std::filesystem::path script{"/usr/local/lib/porchlight/webrtc-video.py"};
+  // The call through Amazon KVS (call/ in this repo), run instead of the
+  // script when the server's viewer-requested names a channel. Its being
+  // there is also what the bridge's hello offers the server as kvsCall.
+  std::filesystem::path call_program{"/usr/bin/porchlight-call"};
 
   std::string video_source{"camera"};  // camera | test
   // 16:9, because the imx708 is and the default source here is the camera.

@@ -33,12 +33,17 @@ namespace porch {
 // ServerOnline and ServerOffline.
 class BridgeServerLink {
  public:
+  // `kvs_call`: porchlight-call is installed, so the bridge's hello may tell
+  // the server this doorbell can run its calls through KVS.
   BridgeServerLink(Reactor& reactor, EventSink sink, ServerConfig config,
-                   std::string device_id);
+                   std::string device_id, bool kvs_call = false);
   ~BridgeServerLink();
 
   void start();
   void send_alert(const SendAlert& alert);
+  // The KVS call's state, for the server. Best-effort: a status lost with the
+  // link is replaced by the next, and the server asks again within a minute.
+  void send_call_status(const ReportCallStatus& status);
 
  private:
   void try_spawn();
@@ -55,6 +60,7 @@ class BridgeServerLink {
   EventSink sink_;
   ServerConfig config_;
   std::string device_id_;
+  bool kvs_call_ = false;
   TimerFd ack_timer_;
   TimerFd restart_timer_;
   Backoff restart_backoff_;

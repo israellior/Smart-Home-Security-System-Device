@@ -27,9 +27,10 @@ constexpr std::chrono::seconds kStopGrace{5};
 // was finished. Starting another is right; reporting the call over is not.
 constexpr std::chrono::seconds kRaceWindow{5};
 
-// webrtc-video.py's EXIT_CONFIG: a missing GStreamer element, no camera, or a
-// credential LiveKit's token endpoint refused outright. All of them fail the
-// same way on the next try, so the one thing not to do is try again. Without
+// webrtc-video.py's EXIT_CONFIG, and porchlight-call's kExitConfig: a missing
+// GStreamer element, no camera, a credential refused outright, a key file that
+// is not there. All of them fail the same way on the next try, so the one
+// thing not to do is try again. Without
 // this, a viewer pressing Watch on a device whose camera is missing would start
 // a process per press, each of which dies immediately.
 constexpr int kConfigExit = 1;
@@ -81,6 +82,43 @@ std::vector<std::string> build_media_command(const ServerConfig& server, const M
     args.push_back(media.speaker_device);
   } else {
     args.push_back("--no-talkback");
+  }
+  return args;
+}
+
+std::vector<std::string> build_call_command(const MediaConfig& media, const std::string& device_id,
+                                            const VideoTarget& video) {
+  std::vector<std::string> args{
+      media.call_program.string(),
+      // Where, from the server. The thing is this doorbell, and the role the
+      // credentials provider hands out reaches only porchlight-<thing>.
+      "--channel", video.channel,
+      "--region", video.region,
+      "--thing", device_id,
+      "--credentials-endpoint", video.credentials_endpoint,
+      "--role-alias", video.role_alias,
+      "--status-fd", std::to_string(kCallStatusFd),
+      "--video", media.video_source,
+      "--size", std::format("{}x{}", media.width, media.height),
+      "--fps", std::to_string(media.fps),
+      // Where the bitrate starts; the call moves it with the network.
+      "--bitrate-kbps", std::to_string(media.video_bitrate_kbps),
+      "--audio", media.audio_source,
+      "--aec", media.echo_cancel ? "on" : "off",
+      "--talkback", media.talkback ? "alsa" : "off",
+      "--reconnect-timeout", std::to_string(media.reconnect_timeout.count()),
+  };
+  if (media.video_source == "camera") {
+    args.push_back("--focus");
+    args.push_back(media.focus);
+  }
+  if (media.audio_source == "alsa") {
+    args.push_back("--mic-device");
+    args.push_back(media.mic_device);
+  }
+  if (media.talkback) {
+    args.push_back("--speaker-device");
+    args.push_back(media.speaker_device);
   }
   return args;
 }
@@ -145,7 +183,7 @@ ScriptMedia::~ScriptMedia() {
   reactor_.unwatch(timer_.fd());
 }
 
-void ScriptMedia::start_call(const PeerId& peer) {
+void ScriptMedia::start_call(const PeerId& peer, const std::optional<VideoTarget>& video) {
   peers_.insert(peer);
   requested_at_ = Clock::now();
 
@@ -153,15 +191,19 @@ void ScriptMedia::start_call(const PeerId& peer) {
     // On its way out with a viewer already asking for it back. The exit is
     // what starts the next one; anything sooner fights over the camera.
     log(Level::Info, "media", "peer={} asked while the last call was still stopping", peer);
+    video_ = video;
+    requested_while_stopping_ = true;
     return;
   }
   if (pid_ > 0) {
-    // Nothing to do, and that is the point of an SFU: the Pi publishes one
-    // stream whatever the size of the audience.
-    log(Level::Info, "media", "peer={} joins the call already running ({} viewer(s))", peer,
-        peers_.size());
+    // Nothing to do, and that is the point of one stream copied out: the
+    // doorbell sends it whatever the size of the audience. On KVS this is the
+    // server's keepalive, once a minute - not worth a line each.
+    log(video ? Level::Debug : Level::Info, "media",
+        "peer={} joins the call already running ({} viewer(s))", peer, peers_.size());
     return;
   }
+  video_ = video;
   if (!spawn()) {
     // Nobody is going to report this call over if it never began, and a viewer
     // the core still believes in keeps the LED lit and holds every clip upload
@@ -170,17 +212,31 @@ void ScriptMedia::start_call(const PeerId& peer) {
   }
 }
 
-bool ScriptMedia::spawn() {
-  const std::vector<std::string> args = build_media_command(server_, media_, device_id_);
+const std::filesystem::path& ScriptMedia::program() const {
+  return video_ ? media_.call_program : media_.script;
+}
 
-  const pid_t pid = spawn_child(args);
+bool ScriptMedia::spawn() {
+  pid_t pid = -1;
+  if (video_) {
+    StatusChild child =
+        spawn_child_with_status(build_call_command(media_, device_id_, *video_), kCallStatusFd);
+    pid = child.pid;
+    if (pid > 0) {
+      status_ = std::move(child.status);
+      status_buffer_.clear();
+      reactor_.watch(status_.get(), [this] { on_status(); });
+    }
+  } else {
+    pid = spawn_child(build_media_command(server_, media_, device_id_));
+  }
   if (pid < 0) {
-    log(Level::Error, "media", "cannot run {}: {}", media_.script.string(),
-        std::strerror(errno));
+    log(Level::Error, "media", "cannot run {}: {}", program().string(), std::strerror(errno));
     return false;
   }
 
   pid_ = pid;
+  kvs_running_ = video_.has_value();
   pidfd_ = watch_child(pid_);
   if (!pidfd_.valid()) {
     log(Level::Error, "media", "pidfd_open failed: {}", std::strerror(errno));
@@ -192,9 +248,48 @@ bool ScriptMedia::spawn() {
   }
 
   reactor_.watch(pidfd_.get(), [this] { on_child_exit(); });
-  log(Level::Info, "media", "call starting for {} viewer(s), publishing to LiveKit",
-      peers_.size());
+  if (kvs_running_) {
+    log(Level::Info, "media", "call starting, joining KVS channel {}", video_->channel);
+  } else {
+    log(Level::Info, "media", "call starting for {} viewer(s), publishing to LiveKit",
+        peers_.size());
+  }
   return true;
+}
+
+// porchlight-call's status line: "live <session>" and "down". Anything else is
+// a version this daemon does not know, and is passed over.
+void ScriptMedia::on_status() {
+  char chunk[256];
+  for (;;) {
+    const ssize_t n = ::read(status_.get(), chunk, sizeof chunk);
+    if (n > 0) {
+      status_buffer_.append(chunk, static_cast<size_t>(n));
+      continue;
+    }
+    if (n < 0 && (errno == EAGAIN || errno == EINTR)) {
+      break;
+    }
+    // EOF, or a read that failed: the call has closed its end.
+    reactor_.unwatch(status_.get());
+    status_.reset();
+    break;
+  }
+  for (size_t end; (end = status_buffer_.find('\n')) != std::string::npos;) {
+    const std::string line = status_buffer_.substr(0, end);
+    status_buffer_.erase(0, end + 1);
+    if (line.starts_with("live ") && line.size() > 5 && line.size() <= 69) {
+      log(Level::Info, "media", "the call is live (session {})", line.substr(5));
+      sink_(CallStatus{CallState::Live, line.substr(5)});
+    } else if (line == "down") {
+      log(Level::Info, "media", "the call lost its session and is joining again");
+      sink_(CallStatus{CallState::Down, ""});
+    }
+  }
+  // A line that never ends is not a status.
+  if (status_buffer_.size() > 1024) {
+    status_buffer_.clear();
+  }
 }
 
 void ScriptMedia::stop_call() {
@@ -222,18 +317,28 @@ void ScriptMedia::on_timer() {
 void ScriptMedia::on_child_exit() {
   int status = 0;
   ::waitpid(pid_, &status, 0);  // already exited, so this does not block
+  // Whatever it said last, before it went.
+  if (status_.valid()) {
+    on_status();
+  }
+  const bool was_kvs = kvs_running_;
   release_child();
+  if (was_kvs) {
+    sink_(CallStatus{CallState::Ended, ""});
+  }
 
   const bool clean = WIFEXITED(status) && WEXITSTATUS(status) == 0;
   const bool misconfigured = WIFEXITED(status) && WEXITSTATUS(status) == kConfigExit;
   const bool asked_to_stop = stopping_;
+  const bool asked_again = requested_while_stopping_;
   stopping_ = false;
+  requested_while_stopping_ = false;
 
   if (misconfigured) {
     log(Level::Error, "media",
         "the call cannot start on this device and retrying will not change that - "
         "run {} --check and --dry-run by hand to see which half",
-        media_.script.string());
+        program().string());
   } else if (!clean) {
     log(Level::Warn, "media", "the call ended badly (status {})", status);
   }
@@ -242,8 +347,8 @@ void ScriptMedia::on_child_exit() {
   // the script had already decided it was finished and never saw them. Telling
   // the core the call is over would leave that viewer watching nothing with
   // nothing left to retry, so start another instead.
-  if (!asked_to_stop && !misconfigured && !peers_.empty() &&
-      Clock::now() - requested_at_ < kRaceWindow) {
+  if (!misconfigured && !peers_.empty() &&
+      (asked_again || (!asked_to_stop && Clock::now() - requested_at_ < kRaceWindow))) {
     log(Level::Info, "media", "a viewer arrived as the last call was ending; starting another");
     if (spawn()) {
       return;
@@ -271,6 +376,12 @@ void ScriptMedia::release_child() {
     reactor_.unwatch(pidfd_.get());
     pidfd_.reset();
   }
+  if (status_.valid()) {
+    reactor_.unwatch(status_.get());
+    status_.reset();
+  }
+  status_buffer_.clear();
+  kvs_running_ = false;
   pid_ = -1;
 }
 

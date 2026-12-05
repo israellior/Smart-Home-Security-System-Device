@@ -81,8 +81,9 @@ void Daemon::execute(const Action& action) {
                  [&](const StopRecording&) { hardware_.recorder->stop(); },
                  [&](const UploadClip& a) { hardware_.uploader->upload(a); },
                  [&](const DiscardClip& a) { hardware_.uploader->discard(a.event_id, a.path); },
-                 [&](const StartCall& a) { hardware_.media->start_call(a.peer); },
+                 [&](const StartCall& a) { hardware_.media->start_call(a.peer, a.video); },
                  [&](const StopCall&) { hardware_.media->stop_call(); },
+                 [&](const ReportCallStatus& a) { hardware_.server->send_call_status(a); },
              },
              action);
 }

@@ -73,8 +73,10 @@ class Core {
 
   void on_button(TimePoint now, std::vector<Action>& out);
   void on_motion(TimePoint now, std::vector<Action>& out);
-  void on_viewer(const ViewerRequested& event, std::vector<Action>& out);
+  void on_viewer(const ViewerRequested& event, TimePoint now, std::vector<Action>& out);
   void on_call_ended(const CallEnded& event);
+  void on_call_end_requested(std::vector<Action>& out);
+  void on_call_status(const CallStatus& event, std::vector<Action>& out);
   void on_recording_finished(const RecordingFinished& event, TimePoint now,
                              std::vector<Action>& out);
   void on_detection(const DetectionResult& event, TimePoint now, std::vector<Action>& out);
@@ -88,7 +90,9 @@ class Core {
   void release_held_alert(TimePoint now, std::vector<Action>& out,
                           const std::string& faces = {});
   void check_verdict_deadline(TimePoint now, std::vector<Action>& out);
-  void start_call(const PeerId& peer, std::vector<Action>& out);
+  void start_call(const ViewerRequested& request, TimePoint now, std::vector<Action>& out);
+  void check_call_deadline(TimePoint now, std::vector<Action>& out);
+  void stop_kvs_call(std::vector<Action>& out);
   void lapse(TimePoint now);
   void pump_alerts(TimePoint now, std::vector<Action>& out);
   void pump_uploads(TimePoint now, std::vector<Action>& out);
@@ -102,7 +106,18 @@ class Core {
   std::set<PeerId> viewers_;
   RecordingState recording_ = RecordingState::Idle;
   std::optional<ActiveEvent> recording_event_;
-  std::optional<PeerId> deferred_call_;
+  std::optional<ViewerRequested> deferred_call_;
+
+  // The call running is KVS's (porchlight-call). It never sees who is
+  // watching, so it ends only when told: by the server's call-end, or by
+  // this deadline, which every viewer-requested pushes back.
+  bool kvs_call_ = false;
+  std::optional<TimePoint> kvs_call_until_;
+  bool kvs_call_stopping_ = false;
+  // Its storage session while it is live. Said again in answer to every
+  // viewer-requested, so a server that restarted - and lost what it knew -
+  // learns it without waiting for the call to change.
+  std::optional<std::string> live_session_;
 
   std::optional<TimePoint> motion_cooldown_until_;
   std::optional<TimePoint> press_window_until_;

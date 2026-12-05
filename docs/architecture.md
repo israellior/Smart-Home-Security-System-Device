@@ -215,6 +215,12 @@ The daemon **stops any recording first** and waits for its EOS, then spawns
 `webrtc-video.py`. One media process serves every viewer — the Pi publishes one
 stream and LiveKit copies it out, so a second `viewer-requested` is a no-op.
 
+On a doorbell that runs its calls through Amazon KVS the message carries
+`video`, the daemon spawns `porchlight-call` instead, and the call ends when the
+server says so (`call-end`, or 150 s without a `viewer-requested`) - its only
+peer is AWS's storage session, so it cannot see who is watching. See
+`porchlightd/docs/protocol.md`, "Through Amazon KVS".
+
 ### Two tokens, two connections, one process
 
 ```

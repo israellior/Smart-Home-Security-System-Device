@@ -1,0 +1,17 @@
+config BR2_PACKAGE_KVS_WEBRTC_SDK
+	bool "kvs-webrtc-sdk"
+	depends on BR2_TOOLCHAIN_HAS_THREADS
+	# TLS for signaling, and the crypto libsrtp uses for SRTP.
+	select BR2_PACKAGE_OPENSSL
+	select BR2_PACKAGE_LIBSRTP
+	help
+	  Amazon Kinesis Video Streams WebRTC C SDK, for porchlight-call.
+
+	  libwebsockets, usrsctp and producer-c (with PIC) are built by
+	  the SDK's own CMake, at the versions it pins, and cloned from
+	  GitHub while it configures - see kvs-webrtc-sdk.mk for why.
+
+	  https://github.com/awslabs/amazon-kinesis-video-streams-webrtc-sdk-c
+
+comment "kvs-webrtc-sdk needs a toolchain w/ threads"
+	depends on !BR2_TOOLCHAIN_HAS_THREADS

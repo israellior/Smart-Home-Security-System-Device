@@ -2,6 +2,7 @@
 
 #include <chrono>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <variant>
 
@@ -14,6 +15,19 @@ struct MotionDetected {};
 
 struct ViewerRequested {
   PeerId peer;
+  // Set when the server runs this doorbell's calls through KVS, and said
+  // again every minute while anyone watches; absent, the call is LiveKit's.
+  std::optional<VideoTarget> video = std::nullopt;
+};
+
+// The server's call-end: the last viewer has gone. Only a KVS call is told -
+// the LiveKit script sees the room empty for itself.
+struct CallEndRequested {};
+
+// porchlight-call's state, from its status line, and Ended when it exits.
+struct CallStatus {
+  CallState state = CallState::Down;
+  std::string session;
 };
 
 struct CallEnded {
@@ -73,6 +87,7 @@ struct Tick {};
 struct Shutdown {};
 
 using Event = std::variant<ButtonPressed, MotionDetected, ViewerRequested, CallEnded,
+                           CallEndRequested, CallStatus,
                            RecordingFinished, DetectionResult, UploadFinished, AlertResult,
                            ServerOnline,
                            ServerOffline, Tick, Shutdown>;

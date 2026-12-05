@@ -42,6 +42,7 @@ std::string name_of(const Action& action) {
                         [](const DiscardClip&) { return "DiscardClip"; },
                         [](const StartCall&) { return "StartCall"; },
                         [](const StopCall&) { return "StopCall"; },
+                        [](const ReportCallStatus&) { return "ReportCallStatus"; },
                     },
                     action);
 }
