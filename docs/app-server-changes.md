@@ -1,5 +1,10 @@
 # App server changes: connecting, and connecting again
 
+> **Historical.** Written before the link moved to MQTT through AWS IoT Core
+> (release-24 and 25) and the call to Amazon KVS (release-27 removed LiveKit
+> from the doorbell). What the doorbell does now is in
+> [porchlightd/docs/protocol.md](../porchlightd/docs/protocol.md).
+
 Written for whoever maintains the app server. It is a follow-up to
 [`server-brief.md`](server-brief.md), not a replacement: everything there still
 holds. This one covers the two paths that were never written down — **a new

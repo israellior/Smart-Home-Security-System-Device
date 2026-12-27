@@ -120,8 +120,8 @@ std::string playback_description(const Options& o) {
   // No caps pinned between here and the card: the converters negotiate what
   // the card takes. The WM8960, opened directly as hw:, refuses mono - pinning
   // it, as the capture side is, failed on the Pi with "Internal data stream
-  // error" the moment the first frame arrived. webrtc-video.py left this open
-  // for the same reason.
+  // error" the moment the first frame arrived. The LiveKit call before this
+  // one left it open for the same reason.
   d += " ! audioconvert ! audioresample";
   if (uses_echo_cancel(o)) {
     // What the speaker is about to play, shown to the canceller so it can take

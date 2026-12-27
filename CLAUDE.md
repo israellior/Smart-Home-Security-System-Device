@@ -1,7 +1,7 @@
 # CLAUDE.md
 
 Working notes for this project. Read this first; update it at the end of any session
-that changes something here. Last updated 2026-12-02.
+that changes something here. Last updated 2026-12-27.
 
 **Also read [DESIGN.md](DESIGN.md)** and
 [docs/server-brief.md](docs/server-brief.md). This file describes the present.
@@ -11,26 +11,27 @@ brief is the contract with the app server, and **where this file and that one
 disagree, that one wins**.
 
 The five-step plan below is finished. What replaced it is a doorbell whose call
-publishes to LiveKit Cloud. **As of 2026-09-28 the live call has run on the Pi
-in both directions**, started by `porchlightd` from the app's Watch button —
-picture and sound out, a viewer's voice out of the doorbell's speaker. What has
-still never been checked is echo cancellation. See "Read this first".
+goes through Amazon KVS WebRTC (`porchlight-call`, in `call/`). **The live call
+runs on the Pi in both directions**, started by `porchlightd` from the app's
+Watch button — picture and sound out, a viewer's voice out of the doorbell's
+speaker. What has still never been checked is echo cancellation. See "Read
+this first".
 
 ## What this is
 
 A learning project, not production software. It began as a crude PCM-over-HTTP
 intercom, became a hand-negotiated WebRTC call between one browser and the Pi,
 and is now a doorbell: `porchlightd` decides what the device does, and the live
-call publishes to **LiveKit Cloud** so that it works from anywhere rather than
-across one LAN.
+call goes through **Amazon KVS WebRTC** so that it works from anywhere rather
+than across one LAN (through LiveKit Cloud until 2026-12-04).
 
-The Pi and the viewers both connect *outward* to LiveKit, so no home router has
-to accept an incoming connection and no TURN relay is needed. The app server
-mints tokens and is never in the media path.
+The Pi and the viewers both connect *outward* to AWS, so no home router has
+to accept an incoming connection. The app server signs the viewers' way in and
+is never in the media path.
 
 Phase 2 — opening the boxes and rewriting RTP, the jitter buffer, V4L2 capture
-and signaling by hand — is still the point of the exercise. Moving to LiveKit
-moved it further away rather than cancelling it: there is no `webrtcbin` in the
+and signaling by hand — is still the point of the exercise. Moving to LiveKit,
+and then to KVS, moved it further away rather than cancelling it: there is no `webrtcbin` in the
 tree any more, and what replaced it hides more, not less. What that code taught
 is under "What the webrtcbin version taught" below, and the code itself is in
 the git history.
@@ -50,8 +51,8 @@ else — there is still no git repository (open problem 2).
 ## Where we are
 
 The five-step plan below is finished, and then the ground moved: the call does
-not negotiate with a browser any more. It publishes to **LiveKit Cloud**, and
-the viewer is the app rather than a page served from here.
+not negotiate with a browser any more. It goes through **Amazon KVS WebRTC**,
+and the viewer is the app rather than a page served from here.
 
 | Step | What | Status |
 |---|---|---|
@@ -80,6 +81,7 @@ the viewer is the app rather than a page served from here.
 | — | Faces from the server, step 6 of the face plan | **runs on the Pi 2026-10-23** (release-22, a clean build, as a bundle): the hello carries `faces: {model, revision}`, the server answers with the whole list as `faces-sync`, the bridge runs `porchlight-faces.py sync`, and `faces-status` goes back per photo. Six selfie crops uploaded with the app server's `scripts/add-face.mjs` were fetched and coded 7 s after porch-2 reconnected, 5 of 6 usable, and replaced the hand-made `p_0001`. Pillow is in the image for the JPEGs. Contract in `docs/server-brief.md` |
 | — | A longer look for a face, and rings by name | **runs on the Pi 2026-10-23** (release-23, installed by hand, **published 2026-10-24**; porch-2 has `ring_wait_seconds: 4`): after the person, faces are looked for until `detect.face_seconds` (6) - stopping at the first name or the fourth unknown face - with the person's box found again before every frame; the core's wait grows by the same. A ring with faces on holds its alert up to `detect.ring_wait_seconds` (3) for a name, from a recording that looks only for who (`record-clip.py --ring`); a ring during a motion that already named someone carries that name at once. Measured: motion named at 0.70–0.73, 2.6 s after the PIR, once only on the fifth frame 2.9 s into the search (the old 1.5 s would have missed it); a ring from cold named at 0.62, 2.96 s after the press - **36 ms inside the 3 s**, so 4 s is probably the right wait. The app's Face ID-style scan, step 7, is in the app repo |
 | — | The link through AWS IoT Core: MQTT, its only way to the server | **MQTT-only from release-25, 2026-12-02** (the WebSocket and its fallback removed from the bridge and the server; a doorbell's hello on the socket is refused with 1008). **Runs on the Pi 2026-12-02** (release-24, a clean build, published and installed with Update now): porch-2 asked for its own certificate and was on MQTT 1 min 43 s after Update now, and connected, Watch, a ring and the Wi-Fi list all worked over it; the slot was kept. Before that, run from a laptop against the live server. `server-bridge.py` makes its own key, asks the server for a certificate with its credential, and speaks MQTT 5 to IoT Core on 443; the daemon is unchanged. Test doorbell `porch-test`, the real bridge with the image's paho 2.1.0: certificate and `online` in 2.3 s, a ring acked in 0.4 s, Watch, `--probe`, a restart, deletion (`removed`; the server retired the certificate and the thing), and a dead certificate renewed into a 401 and `fatal: credential-rejected`. **paho 2.1.0 cannot read "session taken over"**, so the backoff now resets only after a connection lasts a minute: two bridges with one identity traded places about once a minute, not every second. Unit tests in `pi/tests/test_server_bridge.py`. See `porchlightd/docs/protocol.md` |
+| — | LiveKit out of the doorbell: KVS is the only call | **release-27, written and tested in WSL 2026-12-27**: `webrtc-video.py`, `check-livekit.sh` and the `python-livekit` and `porchlight-call` (LiveKit) packages gone; the daemon ignores a `viewer-requested` without a whole `video`, and `media.python`, `script`, `codec`, `idle_timeout_seconds` and `linger_seconds` are no longer read (old configs still parse). The venv link that detection runs under moved to `porchlight-detect`. The app server had dropped LiveKit the same day. Not yet built, installed or published |
 | — | The call through Amazon KVS: `porchlight-call` | **2026-12-04: the first call through the app on porch-2**, run by porchlightd (the server ends it: `call-end`, or 150 s after the last `viewer-requested`; its state on fd 3 to `up/call-status`). Written 2026-12-03 in WSL. Multi-viewer (storage session) on the KVS C SDK 1.20.1, credentials from the IoT certificate through a role alias. In WSL with a test picture and tone: H.264 640x360 at 30 fps out, a viewer's voice back at 50 frames/s, live 3.6-4.8 s from start in 17 of 19 runs (two ICE failures, rejoined), a viewer's first frame 1.7 s after joining a live session. **The SDK must be built with its own libwebsockets** (4.3.10): against Ubuntu's 4.3.3 every join waited ~3 s more. 30 unit tests. See `call/README.md` |
 
 ### Read this first: what has run on hardware, and what has not
@@ -125,57 +127,50 @@ What *was* verified, and how:
 So for the call, on the Pi, in this order — each one isolates a different half:
 
 ```bash
-./check-livekit.sh http://192.168.0.219:4000 porch-1   # the parts, before the whole
-./webrtc-video.py --url … --device-id … --credential-file … --dry-run
-./webrtc-video.py … --check
-./webrtc-video.py … --video test
-./webrtc-video.py …
+porchlight-call --dry-run                 # the pipelines, no AWS
+porchlight-call --check --channel … …     # credentials and the channel, no camera
+porchlight-call --channel … …             # the real thing
 ```
 
-`--dry-run` builds and runs the pipeline with **no LiveKit and no token**, and
-`--check` fetches both tokens with **no camera**. They exist because the two
-halves fail in completely different ways and this host can only test one.
+`--dry-run` builds and runs the pipelines with **no AWS**, and `--check` gets
+credentials and finds the channel with **no camera**. They exist because the
+two halves fail in completely different ways. See "Running it".
 
 ### How the call works now
 
 ```
-libcamerasrc → clock overlay → I420 → appsink ─┐
-                                                ├→ publisher token → LiveKit → viewers
-alsasrc → 48 kHz mono → webrtcdsp → appsink ───┘   (canPublish, canSubscribe false)
+libcamerasrc → clock overlay → I420 → x264 → appsink ─┐
+                                                       ├→ KVS storage session → viewers
+alsasrc → 48 kHz mono → webrtcdsp → opusenc → appsink ─┘
 
-alsasink ← level ← webrtcechoprobe ← appsrc ←───── listener token ← LiveKit ← a viewer
-                                                   (canSubscribe, canPublish false)
+alsasink ← level ← webrtcechoprobe ← opusdec ← appsrc ← every viewer's voice, mixed by AWS
 ```
 
-**Two tokens, two connections, one process.** The app server mints a publisher
-token (`canPublish`, `canSubscribe: false`) and a listener token (the reverse),
-both two minutes long and both scoped to `device-porch-1`. `canSubscribe: false`
-is a claim *inside* the token that LiveKit rejects on, not a policy the app
-server enforces — so a leaked publisher token cannot be turned into a way to
-watch the house. They are not interchangeable and must not be merged.
+**`porchlight-call` (`call/`), through Amazon KVS WebRTC in Multi-viewer
+mode.** One C++ process, two pipelines, on the KVS C SDK. It joins the
+doorbell's signaling channel, `porchlight-<thing>`, as the master, with AWS
+credentials from the doorbell's own IoT certificate through a role alias -
+no token, and nothing account-specific in the image. AWS's storage session
+copies the picture to up to three viewers and mixes their voices back.
 
-**Tokens are fetched fresh on every connection attempt and never cached.** A
-token is needed to join and for nothing after that, so expiry needs no handling
-beyond not keeping one: a reconnect mints another.
-
-**The Pi appears in the room as two participants**, `device:porch-1:pub` and
-`device:porch-1:sub`. The `:sub` half publishes nothing, ever. Anything counting
-who is in the room has to skip identities starting `device:` — `is_viewer()`
-does, and the viewer app must too, or the Pi looks like its own audience and the
-call never ends. This is written up for the app in `docs/server-brief.md`.
-
-**The call ends itself.** The listener connection is the only thing that can see
-who is in the room, so it decides: `--linger` seconds (3) after the last viewer
-leaves, or `--idle-timeout` (30) if nobody ever arrived, the process exits, and
-`porchlightd` learns that from a pidfd. There is no "call ended" message on any
-socket.
+**The server ends the call**, because nothing on the doorbell can see who is
+watching. `viewer-requested` names the channel and comes again every minute
+while anyone watches; `call-end` stops the call, and so does 150 s without a
+`viewer-requested`. The call says how it stands on fd 3 - `live <session>`,
+`down` - and the daemon passes that on as `up/call-status`, with `ended` when
+the process exits. The build, the trusted roots and what was measured are in
+`call/README.md`.
 
 **There is no signaling socket of ours in the media path at all.** The daemon's
-bridge holds the device's one link to the app server — MQTT through AWS IoT
-Core. `viewer-requested` is still the
-cue, still delivered there, and still not an offer; `peer` is kept
-only so the daemon knows which viewer a later `CallEnded` belongs to, and is
-never passed to the media process.
+bridge holds the device's one link to the app server - MQTT through AWS IoT
+Core. `viewer-requested` is the cue, delivered there, and not an offer.
+
+**From 2026-09-28 until 2026-12-04 the call went through LiveKit Cloud**, as
+`pi/webrtc-video.py` under two tokens; release-27 removed it, and it is in the
+git history. The sections below up to "Getting a device online" are lessons
+from that script and the `webrtcbin` version before it. Most of them live on in
+`porchlight-call` - the pinned clock, the speaker that must not sync, the echo
+canceller - and the names in them are history.
 
 ### Route A, and why not WHIP
 
@@ -458,14 +453,13 @@ the end, which is what to run when a doorbell that used to work has stopped.
 ./pi/provision.sh --url https://porchlight.example --device-id porch-1 --apply
 ```
 
-**The three proofs are the point of it**, and they are in the order they fail
-because in any other order they are indistinguishable:
+**The two proofs are the point of it**, and they are in the order they fail
+because in the other order they are indistinguishable:
 
 | | What it proves | What it cannot see |
 |---|---|---|
 | `server-bridge.py --check` | the credential, the URL, the route | the MQTT connection |
-| `server-bridge.py --probe` | the connection the daemon uses: MQTT to IoT Core, to the subscription (needs a certificate: `--iot-certificate`) | the camera, the tokens |
-| `webrtc-video.py --check` | both LiveKit tokens | the camera, the card |
+| `server-bridge.py --probe` | the connection the daemon uses: MQTT to IoT Core, to the subscription (needs a certificate: `--iot-certificate`) | the camera, the call |
 
 A network can carry the first and drop the second. A proxy that opens TLS
 and breaks MQTT's ALPN on port 443 is otherwise diagnosed as "the daemon just
@@ -601,22 +595,17 @@ forever.
 ### A healthy run
 
 - `camera: sensor mode 2304x1296` and `camera: continuous autofocus`
-- `audio: echo cancellation on (echo-cancel, delay-agnostic, …)`
 - libcamera's own `Selected sensor format: 2304x1296-SBGGR10_1X10/RAW` and
   `configuring streams: (0) 640x360-YUV420`
-- `publisher: joined device-porch-1 as device:porch-1:pub`, then
-  `publisher: camera published` and `publisher: microphone published`
-- `listener: joined device-porch-1 as device:porch-1:sub`
-- `listener: 1 viewer(s): user:…`
-- `video:` lines reading `30 fps from the source, 30 published/s`, and
-  **staying** that way — this is the line that catches the clock fault
-- `mic: 100 frames/s`
-- `talk: nothing arriving` until someone holds the button, then a real dBFS
-- `room: 1 viewer(s): user:…`
+- in the daemon's journal, `media: call starting, joining KVS channel
+  porchlight-porch-2`, then `media: the call is live (session …)`
+- `porchlight-call`'s report every two seconds: frames encoded and sent,
+  **staying** at the frame rate - this is the line that catches the clock
+  fault - and a viewer's voice frames and level once someone holds the button
 
-`video: 30 fps from the source, but none reaching LiveKit` is the line that
-turns "the picture froze" into a located fault, and it is the direct descendant
-of the pad counters from Step 5.
+A report where frames are encoded but not sent, or sent while nobody could
+receive them, is what turns "the picture froze" into a located fault, and it
+is the direct descendant of the pad counters from Step 5.
 
 ## The machines
 
@@ -640,8 +629,8 @@ claimed.
   `audioconvert`, `audioresample`, `webrtcdsp`, `videotestsrc`, `textoverlay`,
   `v4l2h264enc`, `x264enc` — and `webrtcbin`, `rtpopuspay`/`rtpopusdepay`,
   `rtph264pay`, which nothing uses any more
-- `appsink`/`appsrc` and `webrtcechoprobe` are what the call needs now, and
-  **neither has been confirmed on this Pi** — `check-livekit.sh` is what checks
+- `appsink`/`appsrc` and `webrtcechoprobe` were what the LiveKit call needed on
+  this card; the image's call has its own (`porchlight-call --dry-run` checks)
 - Python bindings `Gst` imports; `GstWebRTC` and `GstSdp` did too, and are no
   longer used
 - **`v4l2h264enc` exists — this is a Pi 4, which has a hardware H.264 encoder.**
@@ -932,27 +921,10 @@ A hang is never a wrong path. Check `Get-NetTCPConnection -LocalPort 4000
 -State Listen` on the server host first: if something *is* listening and the Pi
 still hangs, it is the firewall profile every time.
 
-**5. The Windows clock, which is now load-bearing rather than cosmetic.**
-Measured 2026-09-18 at **1.76 s fast** and never synced. Re-measured
-2026-09-22: **+0.28 s**, so it has been resynced at some point since and is
-fine.
-
-It matters more than it did. It used to inflate only the on-screen glass-to-
-glass delay, which is read by a human who can subtract. The app server now
-mints LiveKit tokens on this machine with **`nbf` set to the mint time**, so if
-its clock ever runs ahead of LiveKit's, every token is *not yet valid* on
-arrival — and nothing on the Pi would say so in those words. go-jose's default
-leeway is a minute, so there is a lot of room, but the failure mode is
-silent-looking and worth knowing exists.
-
-```powershell
-w32tm /stripchart /computer:time.windows.com /samples:3 /dataonly   # measure
-w32tm /resync                            # if the service is already configured
-net start w32time; w32tm /resync         # if it is not running
-```
-
-A **negative** stripchart offset means the local clock is **ahead** of true
-time, which is the direction that breaks tokens.
+**5. ~~The Windows clock, which was load-bearing.~~ Not any more.** The app
+server minted LiveKit tokens on this machine with `nbf` set to the mint time,
+so a fast clock made them not yet valid. The server runs in AWS now and
+LiveKit is gone, so this machine's clock carries nothing.
 
 **6. The chime cannot play during a call, and nothing handles that.**
 `porchlightd`'s `AlsaChime` opens `plughw:CARD=wm8960soundcard` and the call
@@ -963,11 +935,14 @@ ever been reachable — and this quietly breaks that. Neither half knows about
 the other. Options are a `dmix` plug so both can open it, or routing the chime
 through the call's own pipeline. Not yet decided, and it is a real gap.
 
-**7. ~~Nothing installs the call on a Pi.~~ `pi/provision.sh` does, as of
-2026-09-25, and ran on the Pi on 2026-09-26.** It installs the packages, the
-`porchlight` user and its groups, the venv with `--system-site-packages`, all
-three Python halves, the config, the credential, the chime and the unit, then
-proves the link three ways and refuses to enable the service until it passes.
+**7. ~~Nothing installs the call on a Pi.~~ `pi/provision.sh` installs the
+doorbell, as of 2026-09-25, and ran on the Pi on 2026-09-26.** It installs the
+packages, the `porchlight` user and its groups, the venv with
+`--system-site-packages` (detection runs in it), the Python halves, the
+config, the credential, the chime and the unit, then proves the link two ways
+and refuses to enable the service until both pass. Since release-27 it does
+not install a call: on Raspberry Pi OS `porchlight-call` is built by hand
+(`call/README.md`), and the image has it.
 Survey by default, `--apply` to act, `--verify` for the proofs alone.
 
 Two things it deliberately does not do. **It does not build the daemon**: a
@@ -999,11 +974,9 @@ buffer, not yet designed.
 the scene, the exposure, and auto-exposure still settling on a camera that is
 opened fresh for every clip are all candidates.
 
-**10. The call's log arrives in bursts, up to a minute late.** Under systemd,
-`webrtc-video.py`'s stdout is a pipe, so Python block-buffers it: on
-2026-09-28 dozens of two-second reports were stamped with the same second in
-the journal. It makes timing anything from the log misleading.
-`PYTHONUNBUFFERED=1` in the unit, or `-u` on the interpreter, would fix it.
+**10. ~~The call's log arrives in bursts, up to a minute late.~~ Gone with
+`webrtc-video.py`**, whose stdout Python block-buffered into the journal.
+`porchlight-call` line-buffers its stdout, even into a pipe.
 
 **11. A clip being uploaded is asked for again after the link drops.** Seen
 2026-10-23 on weak Wi-Fi: `ServerOffline` marks the upload in flight as
@@ -1032,7 +1005,8 @@ docs/architecture.md    The three flows as built - alerts, clips, live stream -
                         from the code. What server-brief.md specifies, this one
                         describes.
 docs/server-brief.md    What the app server has to provide, written for whoever
-                        builds it. Alerts, the three clip steps, LiveKit tokens.
+                        builds it. Alerts, the three clip steps, LiveKit tokens
+                        (historical: the link is MQTT and the call KVS now).
                         Where this repo and that document disagree, that one wins.
 docs/app-server-changes.md
                         The follow-up to the brief: what the app server has to
@@ -1057,18 +1031,14 @@ porchlightd/            The C++20 doorbell daemon, with its own README and its o
                         so the porchlightd binary is built only with GPIO on.
 call/                   porchlight-call, the live call through Amazon KVS WebRTC
                         in Multi-viewer (storage session) mode, in C++20 on the
-                        KVS C SDK. Will replace pi/webrtc-video.py and LiveKit.
+                        KVS C SDK. Replaced pi/webrtc-video.py and LiveKit
+                        (release-27 removed them).
                         Credentials from the doorbell's own IoT certificate;
                         x264 like the recorder; one peer, AWS's storage session,
                         so porchlightd decides when it ends. Its README has the
                         build (the SDK with its own libwebsockets), the trusted
-                        roots and what was measured. Runs in WSL; not yet on
-                        the Pi.
-pi/webrtc-video.py      The live call. Camera and mic into LiveKit under a publisher
-                        token, a viewer's mic back out of the speaker under a
-                        listener token, webrtcdsp between them. No SDP, no socket
-                        of ours. --dry-run is the pipeline alone, --check the
-                        tokens alone. The name is stale and the references are not.
+                        roots and what was measured. On porch-2 since
+                        2026-12-04, as /usr/bin/porchlight-call.
 pi/server-bridge.py     porchlightd's link to the app server, as a child process:
                         C++ has no MQTT. MQTT 5 through AWS IoT Core (paho) with
                         a certificate it asks the server for, for a key it makes
@@ -1131,10 +1101,6 @@ image/buildroot/        A BR2_EXTERNAL tree for Buildroot 2026.02.3: our Pi 4
                         provision.sh: four partitions (boot, slot A, slot B,
                         /data), U-Boot and RAUC for updates, make-bundle.sh
                         to sign one. The signing key is never in this repo.
-pi/check-livekit.sh     Read-only check of the call: the venv and the SDK, the GStreamer
-                        elements, the credential and what the two tokens grant,
-                        and whether anything else holds the camera or the card.
-                        Read-only. Run it before the first call on a Pi.
 ```
 
 **One-off hardware checks were removed on 2026-10-01**: `check-audio.sh`,
@@ -1223,53 +1189,26 @@ scp /tmp/porchlight.tar.gz israellior1@192.168.0.129:
 # then on the Pi: tar xzf porchlight.tar.gz && cd porchlight
 ```
 
-The LiveKit SDK is a pip package and `python3-gi` is an apt one, so the call
-runs under a venv that can see both. **`--system-site-packages` is not
-optional** — without it the SDK imports and `import gi` does not, which reads
-as a GStreamer problem and is not one:
+The call is `porchlight-call`. On the image it is `/usr/bin/porchlight-call`;
+on Raspberry Pi OS nothing installs it, and `call/README.md` builds it. In
+this order - each one takes a different half out of the picture:
 
 ```bash
-sudo apt install -y gstreamer1.0-libcamera rpicam-apps gstreamer1.0-alsa      gstreamer1.0-plugins-bad python3-gi python3-gst-1.0
-sudo python3 -m venv --system-site-packages /opt/porchlight/venv
-sudo /opt/porchlight/venv/bin/pip install livekit
+porchlight-call --dry-run --video test --audio test --talkback null --aec off   # pipelines only, no AWS
+porchlight-call --dry-run                                                       # the camera and the card, no AWS
+porchlight-call --check --channel … --region … --thing … --credentials-endpoint … --role-alias …
+porchlight-call --channel … --region … --thing … --credentials-endpoint … --role-alias …
 ```
 
-Then, in this order — each one takes a different half out of the picture:
-
-```bash
-./check-livekit.sh http://192.168.0.219:4000 porch-1    # the parts, before the whole
-
-PY=/opt/porchlight/venv/bin/python3
-ARGS="--url http://192.168.0.219:4000 --device-id porch-1 --credential-file ./credential"
-
-$PY webrtc-video.py $ARGS --dry-run       # pipeline only: camera, card, caps. No network.
-$PY webrtc-video.py $ARGS --check         # tokens only: the credential. No camera.
-$PY webrtc-video.py $ARGS --video test    # the whole call, camera taken out of it
-$PY webrtc-video.py $ARGS                 # the real thing
-```
-
-and the rest of the switches:
-
-```bash
-$PY webrtc-video.py $ARGS --focus 1.5             # fix the lens, no AF hunting
-$PY webrtc-video.py $ARGS --size 1280x720         # width must be a multiple of 8
-$PY webrtc-video.py $ARGS --codec vp8             # if H.264 misbehaves in the app
-$PY webrtc-video.py $ARGS --aec off               # it will howl; proves AEC is the cause
-$PY webrtc-video.py $ARGS --no-talkback           # one way, but still watches the room
-$PY webrtc-video.py $ARGS --audio test            # a tick, while the HAT is down
-$PY webrtc-video.py $ARGS --audio none            # video only
-$PY webrtc-video.py $ARGS --speaker-device hw:CARD=Headphones
-$PY webrtc-video.py $ARGS --pattern smpte         # --video test: bars, not the ball
-```
-
-Normally none of this is typed: `porchlightd` runs it on `viewer-requested`,
-with `backends.media: "script"` and the `media` block in its config saying which
-interpreter and which switches.
+The channel, region, endpoint and role alias are what the server sends in
+`viewer-requested`; the daemon's journal shows them. Normally none of this is
+typed: `porchlightd` runs it on `viewer-requested`, with `backends.media:
+"script"` and the `media` block in its config saying which switches.
 
 **The camera and the sound card each go to one process at a time.** A stray
 `rpicam-hello`, a second copy of the call, or `porchlightd`'s own recorder will
 hold either, and the failure reads as "cannot open" rather than "something else
-has it". `check-livekit.sh` names the pid. It is also why the core stops a
+has it". `fuser /dev/video* /dev/snd/*` names the pid. It is also why the core stops a
 recording and waits for its EOS before it starts a call — and why the chime
 cannot play while a call is up, which is a real gap and not yet solved.
 
@@ -1294,14 +1233,14 @@ those steps were.
   `set_focus`, `set_sensor_mode` and `tune_dsp` all read `list_properties()`
   first and print a note. A missing property inside `parse_launch` takes the
   whole pipeline down.
-- **No build step, no framework, no bundler** for the scripts. The one exception is the Pi's venv, which the LiveKit SDK forces — see open
-  problem 7.
+- **No build step, no framework, no bundler** for the scripts. On Raspberry
+  Pi OS the one exception is the venv detection runs in — see open problem 7.
 - **"One at a time, and a new one replaces the old."** Still how the daemon's
   link works: IoT Core drops an older connection with the same client ID, and
   the bridge's backoff keeps two from fighting every second. It no
   longer applies to the call: **one media process serves every viewer**, because
-  the Pi publishes one stream and LiveKit copies it out. 1–5 viewers per Pi is
-  the target, and that now costs the device nothing.
+  the Pi sends one stream and AWS's storage session copies it out, to up to
+  three viewers, at no cost to the device.
 - **Scripts reach the Pi by `scp`**, never by paste — an indented heredoc
   terminator silently breaks a pasted script. Files here use LF endings; if
   one ever arrives with CRLF, `sed -i 's/\r$//'`.

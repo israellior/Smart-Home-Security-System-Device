@@ -92,7 +92,7 @@ class Core {
   void check_verdict_deadline(TimePoint now, std::vector<Action>& out);
   void start_call(const ViewerRequested& request, TimePoint now, std::vector<Action>& out);
   void check_call_deadline(TimePoint now, std::vector<Action>& out);
-  void stop_kvs_call(std::vector<Action>& out);
+  void stop_call(std::vector<Action>& out);
   void lapse(TimePoint now);
   void pump_alerts(TimePoint now, std::vector<Action>& out);
   void pump_uploads(TimePoint now, std::vector<Action>& out);
@@ -108,12 +108,11 @@ class Core {
   std::optional<ActiveEvent> recording_event_;
   std::optional<ViewerRequested> deferred_call_;
 
-  // The call running is KVS's (porchlight-call). It never sees who is
-  // watching, so it ends only when told: by the server's call-end, or by
-  // this deadline, which every viewer-requested pushes back.
-  bool kvs_call_ = false;
-  std::optional<TimePoint> kvs_call_until_;
-  bool kvs_call_stopping_ = false;
+  // The call (porchlight-call) never sees who is watching, so it ends only
+  // when told: by the server's call-end, or by this deadline, which every
+  // viewer-requested pushes back.
+  std::optional<TimePoint> call_until_;
+  bool call_stopping_ = false;
   // Its storage session while it is live. Said again in answer to every
   // viewer-requested, so a server that restarted - and lost what it knew -
   // learns it without waiting for the call to change.

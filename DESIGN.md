@@ -56,6 +56,12 @@ to self-hosted LiveKit or to mediasoup later changes one module and no callers.
 The device holds two tokens rather than one — see `docs/server-brief.md` for
 why the split is load-bearing.
 
+**Superseded 2026-12-04: the call goes through Amazon KVS WebRTC** in
+Multi-viewer mode — `porchlight-call` (`call/`), with AWS's storage session in
+the SFU's place and credentials from the doorbell's IoT certificate instead of
+tokens. Release-27 removed the LiveKit call from the doorbell; the app server
+dropped it on 2026-12-27.
+
 **The Pi** publishes one stream, whatever the number of viewers. It never fans
 out, and its upload cost does not grow with the audience.
 

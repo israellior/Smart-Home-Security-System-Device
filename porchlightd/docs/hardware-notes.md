@@ -6,13 +6,13 @@ than discovered twice.
 
 Both come from the same fact: **a device node opens once.** An ALSA `hw:` device
 admits one process, and so does a V4L2 camera. The daemon shares both with
-`webrtc-video.py`, which is a separate process it does not control.
+`porchlight-call`, the live call, which is a separate process.
 
 ## The chime can fail while a call holds the speaker
 
 The WM8960 HAT carries the microphones *and* the speaker on one card, and
-`webrtc-video.py` opens it as `hw:CARD=wm8960soundcard` for the duration of a
-call ([webrtc-video.py:188](../../pi/webrtc-video.py#L188)). While that call is
+`porchlight-call` opens it as `hw:CARD=wm8960soundcard` (`media.mic_device`
+and `media.speaker_device`) for the duration of a call. While that call is
 live, a second process cannot open the card for playback.
 
 The rules require the chime to play on every button press, including during a
@@ -23,16 +23,13 @@ out.
 best-effort. A busy device is a warning line, not an error, and not a missed
 alert — the alert goes out over a different path entirely.
 
-The real fix needs `webrtc-video.py` to stop using `hw:` and both processes to
-share the card through an ALSA `dmix`/`dsnoop` plugin. That means editing the
-media script, which is out of scope. Revisit it when the local socket to that
-script is built, since both changes touch the same file.
+The real fix needs the call to stop using `hw:` and both processes to share
+the card through an ALSA `dmix`/`dsnoop` plugin, which is out of scope.
 
-What saves the rest of the audio path is that the media script builds its
-pipeline per session and tears it down on close
-([webrtc-video.py:583-597](../../pi/webrtc-video.py#L583-L597)). The card is
-free whenever no call is live, so the recorder's `alsasrc` is fine — as long as
-nothing tries to record and call at the same time, which is the next note.
+What saves the rest of the audio path is that the call is one process per
+call, and lets go of the card when it exits. The card is free whenever no call
+is live, so the recorder's `alsasrc` is fine — as long as nothing tries to
+record and call at the same time, which is the next note.
 
 ## Recording during a call is impossible with the real camera
 

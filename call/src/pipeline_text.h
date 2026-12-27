@@ -9,9 +9,9 @@ namespace porch::call {
 // The two GStreamer pipelines as launch strings. Pure, so what the call asks
 // GStreamer for is checkable without GStreamer.
 //
-// Two pipelines in one process, as webrtc-video.py had them: the echo
-// canceller (in capture) finds its probe (in playback) by name, and the two
-// have to share a process for that - not a pipeline.
+// Two pipelines in one process: the echo canceller (in capture) finds its
+// probe (in playback) by name, and the two have to share a process for that -
+// not a pipeline.
 //
 // Element names the runtime looks up: camera, clock, encoder, video (appsink),
 // mic, aec, opus, audio (appsink); talk (appsrc), aecprobe, talklevel, speaker.

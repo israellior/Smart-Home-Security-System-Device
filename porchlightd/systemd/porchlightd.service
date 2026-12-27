@@ -23,8 +23,8 @@ RestartSec=2
 
 # Shutdown drains rather than stopping dead: the recorder child gets SIGINT so
 # its MP4 finishes with EOS, SIGKILL at +5s, and a live call gets SIGTERM so it
-# leaves the LiveKit room instead of being killed in it - otherwise whoever is
-# watching keeps a frozen picture until the server times the participant out.
+# leaves its KVS storage session instead of being killed in it - otherwise
+# whoever is watching keeps a frozen picture until AWS times the session out.
 # The daemon is out by about +10s. This has to stay above that.
 TimeoutStopSec=15
 KillSignal=SIGTERM

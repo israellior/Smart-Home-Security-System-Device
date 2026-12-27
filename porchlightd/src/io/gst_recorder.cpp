@@ -127,7 +127,7 @@ void add_audio(std::vector<std::string>& args, const RecorderConfig& config) {
     // with a 40 ms buffer. Only the pinned clock recorded a clip. That is
     // --system-clock below, in record-clip.py.
     //
-    // Deliberately not the 40 ms that webrtc-video.py uses. A call trades
+    // Deliberately not the 40 ms that porchlight-call uses. A call trades
     // buffer for latency; a recording has no latency requirement at all, and
     // 40 ms of slack cost this Pi a quarter of its samples.
     args.push_back("buffer-time=200000");

@@ -8,8 +8,8 @@ an SSH server, the two programs that run first at every boot
 (`porchlight-firstboot.py`, `porchlight-setup.py`), and `porchlightd` running
 as a service with its bridge to the app server (MQTT through AWS IoT Core),
 the WM8960 chime, the recorder and
-uploader on the Camera Module 3, and the live call through LiveKit - the
-whole doorbell, on an image built from this repo.
+uploader on the Camera Module 3, and the live call through Amazon KVS
+WebRTC - the whole doorbell, on an image built from this repo.
 
 **Status, 2026-10-13:** a freshly flashed card does the whole first boot on
 the Pi, against production. A birth certificate on the boot partition became
@@ -23,9 +23,10 @@ a 15 s clip that uploads and confirms, and Watch in the app starts a call:
 30 fps out, the microphone out with echo cancellation on, a viewer's voice
 out of the speaker, and the call ending itself when the viewer leaves.
 
-The LiveKit SDK is LiveKit's own prebuilt aarch64 wheel (`python-livekit`),
-hash-pinned at 1.1.19: its core is Rust, and the wheel's native library needs
-only libc, libm, libdl, libpthread and libgcc_s.
+The call is `porchlight-call` (`call/`), built against the KVS WebRTC C SDK
+1.20.1 (`kvs-webrtc-sdk`). Until release-27 the image also carried the LiveKit
+call: `webrtc-video.py` and LiveKit's prebuilt aarch64 wheel
+(`python-livekit`).
 
 **The camera runs on upstream libcamera, with one patch of ours.** Upstream
 v0.7.0 has `CameraConfiguration::sensorConfig`, and the Pi's pipeline handler
@@ -519,13 +520,15 @@ package/porchlight-boot/
 package/porchlight-recorder/
                         record-clip.py and upload-clip.py, and the GStreamer
                         and libcamera pieces a clip needs.
-package/python-livekit/ The LiveKit SDK from its prebuilt aarch64 wheel: its
-                        FFI library is Rust, and the wheel is what upstream
-                        ships, checked by hash.
-package/porchlight-call/
-                        webrtc-video.py, the elements the call adds, and the
-                        /opt/porchlight/venv/bin/python3 the daemon's config
-                        names, as a link to the system Python.
+package/porchlight-detect/
+                        The person detector's model, and the
+                        /opt/porchlight/venv/bin/python3 the daemon's
+                        detect.python names, as a link to the system Python.
+package/kvs-webrtc-sdk/ Amazon's KVS WebRTC C SDK, with its own libwebsockets.
+package/porchlight-call-kvs/
+                        porchlight-call from ../../call, and the elements the
+                        call adds. Named -kvs from when it was installed beside
+                        the LiveKit call, which release-27 removed.
 package/porchlight-ab/  A/B: RAUC's system.conf and keyring, fw_env.config for
                         U-Boot's two raw environment copies, the hardware
                         watchdog, the journal on /data, NetworkManager's

@@ -7,15 +7,15 @@ that does not, `pi/provision.sh` is the installer and
 needs for a device's first connection.
 
 Machines: **Pi** `192.168.0.129` (user `israellior1`), **server host**
-`192.168.0.219` (this Windows box). MongoDB is Atlas and R2 and LiveKit are
-cloud — there is nothing local to start for any of them.
+`192.168.0.219` (this Windows box). The database, clip storage and live video
+are cloud services — there is nothing local to start for any of them.
 
 ---
 
 ## 1. Windows — two PowerShell terminals
 
-**Terminal 1 — the app server (:4000).** Alerts, clips, LiveKit tokens, and the
-device WebSocket all live here.
+**Terminal 1 — the app server (:4000).** Alerts, clips and live view all live
+here.
 
 ```powershell
 cd "C:\Users\israe\Documents\Smart Camera Doorbell\smart-doorbell-app\porchlight-backend"
@@ -82,7 +82,7 @@ then 15 s later `rec finished ok=true`, then `upload confirmed`. The clip
 appears under Activity in the app.
 
 **Live view.** Click Watch in the app. The Pi should log `viewer-requested`,
-stop any recording, and start `webrtc-video.py`.
+stop any recording, and start `porchlight-call`.
 
 ---
 
@@ -94,7 +94,6 @@ Both run from `porchlight-backend`:
 
 ```powershell
 node scripts/watch.mjs --device porch-1        # events, alerts, clips
-node scripts/watch-room.mjs --device porch-1   # who is in the LiveKit room
 ```
 
 `watch.mjs` should flip `porch-1` to `ONLINE` the moment the daemon connects.

@@ -2,9 +2,8 @@
 //
 // porchlightd starts this when a viewer asks and stops it with SIGTERM when
 // the server says the last one has gone. Its only peer is AWS's storage
-// session, which copies the stream out to every viewer - so unlike
-// webrtc-video.py it never sees who is watching, and never decides on its own
-// that the call is over.
+// session, which copies the stream out to every viewer - so it never sees who
+// is watching, and never decides on its own that the call is over.
 
 #include <fcntl.h>
 #include <gst/gst.h>

@@ -8,8 +8,8 @@ config BR2_PACKAGE_PORCHLIGHT_CALL_KVS
 	select BR2_PACKAGE_KVS_WEBRTC_SDK
 	# appsink and appsrc: encoded frames between GStreamer and the SDK.
 	select BR2_PACKAGE_GST1_PLUGINS_BASE_PLUGIN_APP
-	# opusenc and opusdec. The LiveKit SDK encoded Opus itself; here
-	# GStreamer does, both ways.
+	# opusenc and opusdec: GStreamer encodes the doorbell's Opus and
+	# decodes the viewers'.
 	select BR2_PACKAGE_GST1_PLUGINS_BASE_PLUGIN_OPUS
 	select BR2_PACKAGE_GST1_PLUGINS_BASE_PLUGIN_AUDIOCONVERT
 	select BR2_PACKAGE_GST1_PLUGINS_BASE_PLUGIN_AUDIORESAMPLE
@@ -26,9 +26,9 @@ config BR2_PACKAGE_PORCHLIGHT_CALL_KVS
 	select BR2_PACKAGE_GST1_PLUGINS_BAD_PLUGIN_WEBRTCDSP
 	help
 	  porchlight-call, the live call through Amazon KVS WebRTC in
-	  Multi-viewer mode (call/ in this repository). Installed beside
-	  webrtc-video.py while the server moves doorbells from LiveKit
-	  one at a time.
+	  Multi-viewer mode (call/ in this repository). The package's name
+	  says -kvs because it was installed beside the LiveKit call, which
+	  release-27 removed.
 
 comment "porchlight-call-kvs needs porchlight-recorder and a C++ toolchain w/ threads"
 	depends on !BR2_PACKAGE_PORCHLIGHT_RECORDER || !BR2_INSTALL_LIBSTDCPP || \

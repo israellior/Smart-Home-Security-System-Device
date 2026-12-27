@@ -13,7 +13,7 @@
 #
 # **The default is a survey and changes nothing**: it
 # reports what is already right, what it would do, and what it cannot do for
-# you. --apply carries it out. --verify runs only the three proofs at the end,
+# you. --apply carries it out. --verify runs only the two proofs at the end,
 # which is what to run when a device that used to work has stopped.
 #
 # The credential is never an argument. It is prompted for, or read from a file
@@ -43,7 +43,7 @@ usage: provision.sh --url URL --device-id ID [--apply] [--verify] [--image]
   --url               the app server, e.g. https://porchlight.example
   --device-id         this doorbell's slug, e.g. porch-1
   --apply             carry out the changes (the default only reports)
-  --verify            skip installation; run the three proofs and exit
+  --verify            skip installation; run the two proofs and exit
   --image             building a factory image: enable the boot units, and
                       expect no credential and no network - a unit is not
                       minted yet and must not be
@@ -162,7 +162,8 @@ else
   info "survey only - nothing here changes the machine. Add --apply."
 fi
 
-for needed in pi/server-bridge.py pi/upload-clip.py pi/record-clip.py pi/webrtc-video.py               pi/porchlight-firstboot.py pi/porchlight-setup.py; do
+for needed in pi/server-bridge.py pi/upload-clip.py pi/record-clip.py \
+              pi/porchlight-firstboot.py pi/porchlight-setup.py; do
   [ -f "$SOURCE/$needed" ] || bad "$SOURCE/$needed is missing - wrong --source?"
 done
 
@@ -270,10 +271,11 @@ fi
 
 head2 "The Python halves"
 
-# All of them are installed, not just the ones the daemon runs directly: the call
-# is started by the daemon through the venv's interpreter, and a device with a
-# working socket and no webrtc-video.py fails only when somebody presses Watch.
-for script in server-bridge.py upload-clip.py record-clip.py webrtc-video.py               porchlight-firstboot.py porchlight-setup.py; do
+# All of them are installed, not just the ones the daemon runs directly: the
+# boot units run firstboot and setup, and a device with a working socket and no
+# uploader fails only when its first clip is due.
+for script in server-bridge.py upload-clip.py record-clip.py \
+              porchlight-firstboot.py porchlight-setup.py; do
   if [ -f "$LIB/$script" ] && cmp -s "$SOURCE/pi/$script" "$LIB/$script"; then
     ok "$script is current"
   else
@@ -283,11 +285,13 @@ done
 
 # ---------------------------------------------------------------- the venv
 
-head2 "The venv and the LiveKit SDK"
+head2 "The venv"
 
-# --system-site-packages is not optional and its absence is the single most
-# misread failure here: the SDK imports, `import gi` does not, and the message
-# is about GStreamer. See check-livekit.sh, which says the same thing.
+# The recorder runs under this interpreter when it detects people (the
+# daemon's detect.python), so that a pip-installed inference runtime and the
+# apt-installed GStreamer bindings are one interpreter's. --system-site-packages
+# is not optional: without it `import gi` fails, and the message is about
+# GStreamer.
 if [ -x "$VENV/bin/python3" ]; then
   ok "venv at $VENV"
   if grep -qs 'include-system-site-packages *= *true' "$VENV/pyvenv.cfg"; then
@@ -300,17 +304,11 @@ else
   as_root python3 -m venv --system-site-packages "$VENV"
 fi
 
-if [ -x "$VENV/bin/python3" ] && "$VENV/bin/python3" -c 'import livekit.rtc' 2>/dev/null; then
-  ok "the livekit SDK imports"
-else
-  as_root "$VENV/bin/pip" install --upgrade livekit
-fi
-
 if [ -x "$VENV/bin/python3" ]; then
   if "$VENV/bin/python3" -c 'import gi; gi.require_version("Gst","1.0"); from gi.repository import Gst' 2>/dev/null; then
-    ok "and so do the GStreamer bindings, in the same interpreter"
+    ok "the GStreamer bindings import in it"
   else
-    bad "the venv cannot import gi. Both halves have to work in one interpreter."
+    bad "the venv cannot import gi, so the recorder cannot detect in it."
   fi
 fi
 
@@ -558,24 +556,24 @@ fi  # VERIFY_ONLY
 
 head2 "Does it actually work"
 
-# Three questions in the order they fail, each isolating a different half.
+# Two questions in the order they fail, each isolating a different half.
 # Running them in the other order costs an evening: a socket that will not open
 # and a credential that is refused look identical from the daemon's log.
 PROVED=0
 
 if [ "$IMAGE" -eq 1 ]; then
   # Nothing to prove yet, and that is the point of an image: it is not any
-  # device in particular. These same three run at the end of the production
+  # device in particular. These same two run at the end of the production
   # line, on a card that has been given its certificate.
-  info "an image has no credential and nothing to connect to. These three are"
+  info "an image has no credential and nothing to connect to. These two are"
   info "the end-of-line test, run on a finished unit:"
   info "  provision.sh --url $URL --device-id <id> --verify"
 elif [ ! -s "$CRED" ]; then
-  info "no credential yet, so none of the three can be answered"
+  info "no credential yet, so neither can be answered"
 elif [ ! -x "$LIB/server-bridge.py" ]; then
   info "server-bridge.py is not installed yet"
 else
-  info "1/3  the credential, over HTTP - no socket involved"
+  info "1/2  the credential, over HTTP - no socket involved"
   if "$LIB/server-bridge.py" --url "$URL" --device-id "$DEVICE" \
       --credential-file "$CRED" --check; then
     ok "the server knows this device and accepts its credential"
@@ -584,7 +582,7 @@ else
     bad "the credential, the URL or the route is wrong - and nothing below can pass"
   fi
 
-  info "2/3  MQTT to AWS IoT Core, which is what the daemon actually holds"
+  info "2/2  MQTT to AWS IoT Core, which is what the daemon actually holds"
   if [ ! -s "$ETC/iot/certificate.pem" ]; then
     # What the bridge would do at its first start. Changes the server's
     # state - a certificate is issued - so only with --apply.
@@ -597,22 +595,19 @@ else
     ok "the handshake completes"
     PROVED=$((PROVED + 1))
   else
-    bad "MQTT did not come up. If 1/3 passed, this is a proxy or a firewall"
+    bad "MQTT did not come up. If 1/2 passed, this is a proxy or a firewall"
     info "that carries HTTPS and breaks MQTT's ALPN on port 443 - or there is"
     info "no certificate yet, which --apply asks for."
   fi
 
-  if [ -x "$VENV/bin/python3" ] && [ -x "$LIB/webrtc-video.py" ]; then
-    info "3/3  both LiveKit tokens, with no camera involved"
-    if "$VENV/bin/python3" "$LIB/webrtc-video.py" --url "$URL" --device-id "$DEVICE" \
-        --credential-file "$CRED" --check; then
-      ok "the call can be minted"
-      PROVED=$((PROVED + 1))
-    else
-      bad "the token endpoints refused. Alerts and clips will still work."
-    fi
+  # Not a proof: the call's channel comes from the server with each request,
+  # so there is nothing to call before one. Whether it is installed is what
+  # decides if the hello offers live view at all.
+  if [ -x /usr/bin/porchlight-call ]; then
+    ok "porchlight-call is installed, so live view is offered"
   else
-    info "3/3  skipped: the venv or webrtc-video.py is not installed yet"
+    info "no /usr/bin/porchlight-call: alerts and clips work, live view is not"
+    info "offered. call/README.md builds it."
   fi
 fi
 
@@ -661,7 +656,7 @@ else
   bad "$PROBLEMS problem(s) above"
 fi
 if [ "$IMAGE" -eq 0 ]; then
-  info "proved $PROVED of 3"
+  info "proved $PROVED of 2"
 fi
 
 # The proofs are what this exits on. Whether packages were already installed is
@@ -670,5 +665,5 @@ fi
 if [ "$IMAGE" -eq 1 ]; then
   [ "$PROBLEMS" -eq 0 ]
 else
-  [ "$PROVED" -eq 3 ] && [ "$PROBLEMS" -eq 0 ]
+  [ "$PROVED" -eq 2 ] && [ "$PROBLEMS" -eq 0 ]
 fi

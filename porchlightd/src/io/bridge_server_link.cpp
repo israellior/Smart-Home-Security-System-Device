@@ -264,27 +264,26 @@ void BridgeServerLink::handle_line(const std::string& line) {
     sink_(AlertResult{id, kind, ok ? AlertOutcome::Delivered : AlertOutcome::Rejected});
   } else if (type == "viewer-requested") {
     const json peer = message.value("peer", json{});
-    ViewerRequested request{peer.is_string() ? peer.get<std::string>() : peer.dump(), std::nullopt};
-    // Where a KVS call goes. All four or none: a call to half an address
-    // fails in porchlight-call's checks, which say which part, but a
-    // doorbell that said kvsCall should never be sent half of one.
+    // Where the call goes, all four parts. A call to half an address fails in
+    // porchlight-call's checks, which say which part, but a doorbell that said
+    // kvsCall should never be sent half of one - and one without any is from a
+    // server that still thinks this doorbell calls through LiveKit, which it
+    // no longer can.
     const json video = message.value("video", json{});
-    if (video.is_object()) {
-      const auto field = [&video](const char* name) {
-        const json value = video.value(name, json{});
-        return value.is_string() ? value.get<std::string>() : std::string{};
-      };
-      VideoTarget target{field("channel"), field("region"), field("credentialsEndpoint"),
-                         field("roleAlias")};
-      if (!target.channel.empty() && !target.region.empty() &&
-          !target.credentials_endpoint.empty() && !target.role_alias.empty()) {
-        request.video = std::move(target);
-      } else {
-        log(Level::Warn, "server", "viewer-requested named a KVS channel only in part; ignoring it");
-        return;
-      }
+    const auto field = [&video](const char* name) {
+      const json value = video.is_object() ? video.value(name, json{}) : json{};
+      return value.is_string() ? value.get<std::string>() : std::string{};
+    };
+    VideoTarget target{field("channel"), field("region"), field("credentialsEndpoint"),
+                       field("roleAlias")};
+    if (target.channel.empty() || target.region.empty() || target.credentials_endpoint.empty() ||
+        target.role_alias.empty()) {
+      log(Level::Warn, "server",
+          "viewer-requested did not name a whole KVS channel; ignoring it");
+      return;
     }
-    sink_(std::move(request));
+    sink_(ViewerRequested{peer.is_string() ? peer.get<std::string>() : peer.dump(),
+                          std::move(target)});
   } else if (type == "call-end") {
     sink_(CallEndRequested{});
   } else {

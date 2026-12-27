@@ -68,10 +68,10 @@ struct DiscardClip {
   std::string path;
 };
 
-// `video` set: porchlight-call, to that KVS channel. Absent: webrtc-video.py.
+// porchlight-call, to that KVS channel.
 struct StartCall {
   PeerId peer;
-  std::optional<VideoTarget> video = std::nullopt;
+  VideoTarget video{};
 };
 
 struct StopCall {};

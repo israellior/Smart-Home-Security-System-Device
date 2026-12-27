@@ -102,8 +102,7 @@ TEST(KvsCall, StartsPorchlightCallToTheChannelTheServerNamed) {
   const auto out = h.send(kvs_request());
 
   ASSERT_NE(find<StartCall>(out), nullptr);
-  ASSERT_TRUE(find<StartCall>(out)->video);
-  EXPECT_EQ(*find<StartCall>(out)->video, channel());
+  EXPECT_EQ(find<StartCall>(out)->video, channel());
 }
 
 TEST(KvsCall, TheCallsStateGoesToTheServerAsItIs) {
@@ -155,16 +154,6 @@ TEST(KvsCall, TheServersCallEndStopsIt) {
   const auto ended = h.send(CallEnded{"kvs", "ended"});
   ASSERT_NE(find<SetLed>(ended), nullptr);
   EXPECT_EQ(find<SetLed>(ended)->pattern, LedPattern::Idle);
-}
-
-// LiveKit's script ends its own call when the room empties.
-TEST(KvsCall, CallEndMeansNothingToALiveKitCall) {
-  Harness h;
-  h.go_online();
-  h.send(ViewerRequested{"viewer-1"});
-
-  EXPECT_EQ(count<StopCall>(h.send(CallEndRequested{})), 0);
-  EXPECT_EQ(count<StopCall>(h.after(10min)), 0);
 }
 
 TEST(KvsCall, StopsItselfWhenTheServerStopsAsking) {

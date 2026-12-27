@@ -16,75 +16,25 @@
 namespace porch {
 namespace {
 
-// How long the call gets to leave the room and let go of the camera and the
-// sound card after SIGTERM. It has an ALSA device and a camera open, and both
-// go to one process at a time - a recording started before it has actually
-// exited fails to open either.
+// How long the call gets to leave its storage session and let go of the camera
+// and the sound card after SIGTERM. It has an ALSA device and a camera open,
+// and both go to one process at a time - a recording started before it has
+// actually exited fails to open either.
 constexpr std::chrono::seconds kStopGrace{5};
 
 // A viewer asked for the call inside this window before the child exited, so
-// the request almost certainly arrived after the script had already decided it
-// was finished. Starting another is right; reporting the call over is not.
+// the request almost certainly arrived after the call had already given up.
+// Starting another is right; reporting the call over is not.
 constexpr std::chrono::seconds kRaceWindow{5};
 
-// webrtc-video.py's EXIT_CONFIG, and porchlight-call's kExitConfig: a missing
-// GStreamer element, no camera, a credential refused outright, a key file that
-// is not there. All of them fail the same way on the next try, so the one
-// thing not to do is try again. Without
-// this, a viewer pressing Watch on a device whose camera is missing would start
-// a process per press, each of which dies immediately.
+// porchlight-call's kExitConfig: a missing GStreamer element, no camera, a
+// credential refused outright, a key file that is not there. All of them fail
+// the same way on the next try, so the one thing not to do is try again.
+// Without this, a viewer pressing Watch on a device whose camera is missing
+// would start a process per press, each of which dies immediately.
 constexpr int kConfigExit = 1;
 
 }  // namespace
-
-std::vector<std::string> build_media_command(const ServerConfig& server, const MediaConfig& media,
-                                             const std::string& device_id) {
-  std::vector<std::string> args{
-      // The interpreter, not the script. The LiveKit SDK is a pip package and
-      // python3-gi is an apt one, so this has to be a venv built with
-      // --system-site-packages; running the script directly would find the
-      // system python and fail on the import.
-      media.python.string(),
-      media.script.string(),
-      "--url", server.base_url,
-      "--device-id", device_id,
-      // A path, never the credential itself. Arguments are world-readable in
-      // /proc, so a secret on a command line is a secret published to every
-      // account on the machine.
-      "--credential-file", server.credential_path.string(),
-      "--video", media.video_source,
-      "--size", std::format("{}x{}", media.width, media.height),
-      "--fps", std::to_string(media.fps),
-      "--codec", media.codec,
-      "--bitrate-kbps", std::to_string(media.video_bitrate_kbps),
-      "--audio", media.audio_source,
-      "--aec", media.echo_cancel ? "on" : "off",
-      "--idle-timeout", std::to_string(media.idle_timeout.count()),
-      "--linger", std::to_string(media.linger.count()),
-      // How long a call may spend rejoining before it gives up. The script
-      // mints a fresh token per attempt, so this is a budget for bad network
-      // and nothing else - there is no token here to expire.
-      "--reconnect-timeout", std::to_string(media.reconnect_timeout.count()),
-  };
-
-  // Only where it means something: --focus on a fixed-lens camera and
-  // --mic-device with no microphone are both arguments that describe nothing.
-  if (media.video_source == "camera") {
-    args.push_back("--focus");
-    args.push_back(media.focus);
-  }
-  if (media.audio_source == "alsa") {
-    args.push_back("--mic-device");
-    args.push_back(media.mic_device);
-  }
-  if (media.talkback) {
-    args.push_back("--speaker-device");
-    args.push_back(media.speaker_device);
-  } else {
-    args.push_back("--no-talkback");
-  }
-  return args;
-}
 
 std::vector<std::string> build_call_command(const MediaConfig& media, const std::string& device_id,
                                             const VideoTarget& video) {
@@ -123,11 +73,9 @@ std::vector<std::string> build_call_command(const MediaConfig& media, const std:
   return args;
 }
 
-ScriptMedia::ScriptMedia(Reactor& reactor, EventSink sink, ServerConfig server, MediaConfig media,
-                         std::string device_id)
+ScriptMedia::ScriptMedia(Reactor& reactor, EventSink sink, MediaConfig media, std::string device_id)
     : reactor_(reactor),
       sink_(std::move(sink)),
-      server_(std::move(server)),
       media_(std::move(media)),
       device_id_(std::move(device_id)) {
   reactor_.watch(timer_.fd(), [this] {
@@ -154,9 +102,9 @@ ScriptMedia::ScriptMedia(Reactor& reactor, EventSink sink, ServerConfig server, 
 
 ScriptMedia::~ScriptMedia() {
   // Polite even here, unlike the recorder, and for a reason the recorder does
-  // not have: a call killed outright stays in the LiveKit room until the server
-  // times it out, so whoever was watching keeps a frozen picture for several
-  // seconds after the daemon has gone. SIGTERM lets it leave properly.
+  // not have: a call killed outright never leaves its storage session, so
+  // whoever was watching keeps a frozen picture until AWS notices. SIGTERM
+  // lets it leave properly.
   //
   // This blocks, which is only acceptable because the reactor has already
   // stopped and the process is on its way out. The bound is what keeps it
@@ -183,7 +131,7 @@ ScriptMedia::~ScriptMedia() {
   reactor_.unwatch(timer_.fd());
 }
 
-void ScriptMedia::start_call(const PeerId& peer, const std::optional<VideoTarget>& video) {
+void ScriptMedia::start_call(const PeerId& peer, const VideoTarget& video) {
   peers_.insert(peer);
   requested_at_ = Clock::now();
 
@@ -197,10 +145,10 @@ void ScriptMedia::start_call(const PeerId& peer, const std::optional<VideoTarget
   }
   if (pid_ > 0) {
     // Nothing to do, and that is the point of one stream copied out: the
-    // doorbell sends it whatever the size of the audience. On KVS this is the
-    // server's keepalive, once a minute - not worth a line each.
-    log(video ? Level::Debug : Level::Info, "media",
-        "peer={} joins the call already running ({} viewer(s))", peer, peers_.size());
+    // doorbell sends it whatever the size of the audience. Mostly this is the
+    // server's keepalive, once a minute - not worth more than a debug line.
+    log(Level::Debug, "media", "peer={} joins the call already running ({} viewer(s))", peer,
+        peers_.size());
     return;
   }
   video_ = video;
@@ -212,48 +160,31 @@ void ScriptMedia::start_call(const PeerId& peer, const std::optional<VideoTarget
   }
 }
 
-const std::filesystem::path& ScriptMedia::program() const {
-  return video_ ? media_.call_program : media_.script;
-}
-
 bool ScriptMedia::spawn() {
-  pid_t pid = -1;
-  if (video_) {
-    StatusChild child =
-        spawn_child_with_status(build_call_command(media_, device_id_, *video_), kCallStatusFd);
-    pid = child.pid;
-    if (pid > 0) {
-      status_ = std::move(child.status);
-      status_buffer_.clear();
-      reactor_.watch(status_.get(), [this] { on_status(); });
-    }
-  } else {
-    pid = spawn_child(build_media_command(server_, media_, device_id_));
-  }
-  if (pid < 0) {
-    log(Level::Error, "media", "cannot run {}: {}", program().string(), std::strerror(errno));
+  StatusChild child =
+      spawn_child_with_status(build_call_command(media_, device_id_, video_), kCallStatusFd);
+  if (child.pid < 0) {
+    log(Level::Error, "media", "cannot run {}: {}", media_.call_program.string(),
+        std::strerror(errno));
     return false;
   }
+  status_ = std::move(child.status);
+  status_buffer_.clear();
+  reactor_.watch(status_.get(), [this] { on_status(); });
 
-  pid_ = pid;
-  kvs_running_ = video_.has_value();
+  pid_ = child.pid;
   pidfd_ = watch_child(pid_);
   if (!pidfd_.valid()) {
     log(Level::Error, "media", "pidfd_open failed: {}", std::strerror(errno));
     ::kill(pid_, SIGKILL);
     int status = 0;
     ::waitpid(pid_, &status, 0);
-    pid_ = -1;
+    release_child();
     return false;
   }
 
   reactor_.watch(pidfd_.get(), [this] { on_child_exit(); });
-  if (kvs_running_) {
-    log(Level::Info, "media", "call starting, joining KVS channel {}", video_->channel);
-  } else {
-    log(Level::Info, "media", "call starting for {} viewer(s), publishing to LiveKit",
-        peers_.size());
-  }
+  log(Level::Info, "media", "call starting, joining KVS channel {}", video_.channel);
   return true;
 }
 
@@ -297,10 +228,9 @@ void ScriptMedia::stop_call() {
     return;
   }
   stopping_ = true;
-  // Polite first: the script leaves the room, unpublishes, and closes the
-  // camera and the card on the way out. SIGKILL would leave a participant in
-  // the room until LiveKit timed it out, and the viewer watching a frozen
-  // picture rather than an ended call.
+  // Polite first: the call leaves its storage session, then closes the camera
+  // and the card on the way out. SIGKILL would leave the session to time out,
+  // and the viewer watching a frozen picture rather than an ended call.
   ::kill(pid_, SIGTERM);
   timer_.arm_in(kStopGrace);
   log(Level::Info, "media", "asking the call to end");
@@ -321,11 +251,8 @@ void ScriptMedia::on_child_exit() {
   if (status_.valid()) {
     on_status();
   }
-  const bool was_kvs = kvs_running_;
   release_child();
-  if (was_kvs) {
-    sink_(CallStatus{CallState::Ended, ""});
-  }
+  sink_(CallStatus{CallState::Ended, ""});
 
   const bool clean = WIFEXITED(status) && WEXITSTATUS(status) == 0;
   const bool misconfigured = WIFEXITED(status) && WEXITSTATUS(status) == kConfigExit;
@@ -338,15 +265,15 @@ void ScriptMedia::on_child_exit() {
     log(Level::Error, "media",
         "the call cannot start on this device and retrying will not change that - "
         "run {} --check and --dry-run by hand to see which half",
-        program().string());
+        media_.call_program.string());
   } else if (!clean) {
     log(Level::Warn, "media", "the call ended badly (status {})", status);
   }
 
   // A viewer asked for the call moments before the child exited, which means
-  // the script had already decided it was finished and never saw them. Telling
-  // the core the call is over would leave that viewer watching nothing with
-  // nothing left to retry, so start another instead.
+  // the call had already given up and never served them. Telling the core the
+  // call is over would leave that viewer watching nothing with nothing left to
+  // retry, so start another instead.
   if (!misconfigured && !peers_.empty() &&
       (asked_again || (!asked_to_stop && Clock::now() - requested_at_ < kRaceWindow))) {
     log(Level::Info, "media", "a viewer arrived as the last call was ending; starting another");
@@ -381,7 +308,6 @@ void ScriptMedia::release_child() {
     status_.reset();
   }
   status_buffer_.clear();
-  kvs_running_ = false;
   pid_ = -1;
 }
 

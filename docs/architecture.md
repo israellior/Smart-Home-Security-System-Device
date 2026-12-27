@@ -12,7 +12,7 @@ one is the implementation.
 ## The two rules everything else follows from
 
 **1. The app server moves JSON and nothing else.** It never carries a video
-frame — LiveKit copies the stream out. It never carries a clip byte — the Pi
+frame — AWS's KVS storage session copies the stream out. It never carries a clip byte — the Pi
 PUTs straight to the bucket (Amazon S3) under a pre-signed URL. The server mints credentials and
 records facts.
 
@@ -27,8 +27,9 @@ On one channel, an upload would delay a doorbell press.
 
 The device holds **exactly one link**, owned by the daemon's bridge: MQTT to
 AWS IoT Core with a certificate the doorbell asked the server for.
-`webrtc-video.py` has no connection to the server at all — it fetches tokens over HTTP and talks
-to LiveKit directly. Details in [protocol.md](../porchlightd/docs/protocol.md).
+`porchlight-call` has no connection to the server at all — it gets AWS
+credentials from the same certificate and talks to KVS directly. Details in
+[protocol.md](../porchlightd/docs/protocol.md).
 
 ---
 
@@ -186,90 +187,69 @@ direction — the same rule as live media.
 
 ## Flow 3 — Live stream
 
+Through **Amazon KVS WebRTC in Multi-viewer mode**. Each doorbell has a
+signaling channel and a stream, both `porchlight-<deviceId>`. The doorbell
+joins its channel as the master, and AWS's **storage session** copies its
+picture out to up to three viewers and mixes their voices back to it. (LiveKit
+carried the calls until 2026-12-04; release-27 removed it from the doorbell.)
+
 ### Starting a call
 
-Two things can nudge the device, and the token request is the more reliable:
-
 ```
-POST /api/devices/<id>/live   → mints the viewer token
-                              → AND calls requestViewer() if the device is online
-
-browser WebSocket "watch"     → also calls requestViewer()
+POST /api/devices/<id>/live   → opens a viewer session: a channel URL signed
+                                for two minutes, and TURN servers
+                              → AND sends viewer-requested, then again every
+                                minute while any session is open
 ```
-
-Asking for a token *is* the intent to watch, so the nudge lives there rather
-than depending on the browser's socket being up. The response carries
-`deviceOnline`, so the UI can say "your doorbell is offline" instead of showing
-a black rectangle and letting the viewer conclude it is broken.
 
 ```json
-{ "type": "viewer-requested", "peer": "<userId>" }
+{ "type": "viewer-requested", "peer": "kvs",
+  "video": { "channel": "porchlight-porch-2", "region": "eu-west-1",
+             "credentialsEndpoint": "<account>.credentials.iot.eu-west-1.amazonaws.com",
+             "roleAlias": "porchlight-doorbell-video" } }
 ```
 
-**This is a cue, not an offer.** There is no SDP on this socket in either
-direction, no ack, and no "call ended". `peer` is kept by the daemon only to
-know which viewer a later internal `CallEnded` belongs to, and is never passed
-to the media process.
+**This is a cue, not an offer.** There is no SDP on this link in either
+direction. A request without all four parts of `video` is ignored.
 
 The daemon **stops any recording first** and waits for its EOS, then spawns
-`webrtc-video.py`. One media process serves every viewer — the Pi publishes one
-stream and LiveKit copies it out, so a second `viewer-requested` is a no-op.
+`porchlight-call` to that channel, with AWS credentials from the doorbell's
+IoT certificate through the role alias. One process serves every viewer, so
+a second `viewer-requested` starts nothing; it only pushes the call's deadline
+back.
 
-On a doorbell that runs its calls through Amazon KVS the message carries
-`video`, the daemon spawns `porchlight-call` instead, and the call ends when the
-server says so (`call-end`, or 150 s without a `viewer-requested`) - its only
-peer is AWS's storage session, so it cannot see who is watching. See
-`porchlightd/docs/protocol.md`, "Through Amazon KVS".
-
-### Two tokens, two connections, one process
+### One process, two pipelines
 
 ```
-libcamerasrc → I420 → appsink ─┐
-                                ├→ publisher token → LiveKit → viewers
-alsasrc → webrtcdsp → appsink ─┘
+libcamerasrc → I420 → x264 → appsink ─┐
+                                       ├→ storage session → viewers
+alsasrc → webrtcdsp → opusenc → appsink ┘
 
-alsasink ← webrtcechoprobe ← appsrc ←── listener token ← LiveKit ← a viewer
+alsasink ← webrtcechoprobe ← opusdec ← appsrc ← every viewer's voice, mixed by AWS
 ```
 
-| token | identity | grants |
-|---|---|---|
-| publisher | `device:<id>:pub` | `canPublish` limited to `[CAMERA, MICROPHONE]`, **`canSubscribe: false`** |
-| listener | `device:<id>:sub` | `canSubscribe`, `canPublish: false` |
-| viewer | `user:<userId>` | `canSubscribe`, `canPublish: false` |
-| viewer talking | `user:<userId>` | `canPublish` limited to `[MICROPHONE]`, `canSubscribe` |
-
-- `canSubscribe: false` is a claim **inside the token that LiveKit rejects on**,
-  not a policy the app server enforces. A leaked publisher token cannot be
-  turned into a way to watch the house.
-- `canPublishSources` supersedes `canPublish` in LiveKit, so these grants are
-  whitelists rather than open permissions.
-- **TTL 120 s, `nbf` = mint time.** Fetched fresh on every connection attempt
-  and never cached — a token is needed to join and for nothing after, so expiry
-  needs no handling beyond not keeping one.
-- **The Pi appears as two participants.** Anything counting who is in the room
-  must skip identities starting `device:`, or the Pi looks like its own
-  audience and the call never ends.
+The call says how it stands on a pipe of its own (fd 3): `live <session>` and
+`down`. The daemon passes those to the server as `call-status`, with `ended`
+when the process exits; the server joins viewers only to a live doorbell, and
+joins them all again when the session changes. Details in
+[`call/README.md`](../call/README.md).
 
 ### Push-to-talk
 
-Last press wins, revoke before grant, so two microphones are never live at once.
-
-**Permissions change on the session that is already up**, through LiveKit's
-room admin API — not by issuing a new token. A token swap would cost a second
-of dead air every time somebody spoke.
-
-A 200 from `POST /talk` means the viewer really may publish; if the grant did
-not land it answers 502 and leaves the floor free, because the browser treats
-success as permission to open the microphone. A 60 s TTL covers the viewer who
-closes their laptop mid-turn and never releases.
+Last press wins, so two microphones are never live at once. AWS mixes every
+viewer's audio, so there is no permission to flip: the browser attaches its
+microphone only while it holds the server's floor, and sends silence
+otherwise. Nothing on the doorbell changes when the floor moves.
 
 ### Ending
 
-**The call ends itself.** The listener connection is the only half that can see
-who is in the room, so it decides: `--linger` (3 s) after the last viewer
-leaves, or `--idle-timeout` (30 s) if nobody ever arrived. The process exits,
-and `porchlightd` learns that from a pidfd. There is no "call ended" message on
-any socket.
+**The server ends the call**, because nothing on the doorbell can see who is
+watching. It sends `call-end` ten seconds after the last viewer session ends,
+and the daemon sends SIGTERM. A server that has gone stops sending
+`viewer-requested`, and the core stops the call 150 s after the last one
+(`Policy::call_keepalive`), so two can be lost. The process exits, the daemon
+learns that from a pidfd, and every viewer it was started for gets a
+`CallEnded`.
 
 ---
 

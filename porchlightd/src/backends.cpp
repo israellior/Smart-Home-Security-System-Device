@@ -33,8 +33,7 @@ Hardware make_hardware(const Config& config, Reactor& reactor, const EventSink& 
   hardware.chime = std::make_unique<AlsaChime>(reactor, config.chime);
   hardware.uploader =
       std::make_unique<ScriptUploader>(reactor, sink, config.server, config.device_id);
-  hardware.media = std::make_unique<ScriptMedia>(reactor, sink, config.server, config.media,
-                                                 config.device_id);
+  hardware.media = std::make_unique<ScriptMedia>(reactor, sink, config.media, config.device_id);
   hardware.recorder =
       std::make_unique<GstRecorder>(reactor, sink, config.recorder, config.spool.path);
   // Offered to the server only if it will run: a doorbell that says kvsCall is

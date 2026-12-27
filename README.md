@@ -13,7 +13,7 @@
 ![Raspberry Pi](https://img.shields.io/badge/Raspberry_Pi_4-A22846?logo=raspberrypi&logoColor=white)
 ![GStreamer](https://img.shields.io/badge/GStreamer-FF3131?logo=gstreamer&logoColor=white)
 ![TensorFlow Lite](https://img.shields.io/badge/TensorFlow_Lite-FF6F00?logo=tensorflow&logoColor=white)
-![WebRTC](https://img.shields.io/badge/WebRTC%20·%20LiveKit-333333?logo=webrtc&logoColor=white)
+![WebRTC](https://img.shields.io/badge/WebRTC%20·%20Kinesis%20Video%20Streams-333333?logo=webrtc&logoColor=white)
 ![Buildroot](https://img.shields.io/badge/Buildroot-Linux-FCC624?logo=linux&logoColor=black)
 
 </div>
@@ -55,7 +55,7 @@ flowchart TB
         BRIDGE["server-bridge<br/>MQTT"]
         REC["record-clip<br/>+ person detection"]
         UP["upload-clip"]
-        CALL["webrtc-video<br/>live call"]
+        CALL["porchlight-call<br/>live call"]
         FACES["faces<br/>detect · align · embed"]
     end
 
@@ -69,7 +69,7 @@ flowchart TB
     BRIDGE <-- "MQTT: alerts, commands" --> IOT["AWS IoT Core"]
     IOT <-- "queue in · publish out" --> SRV["App server"]
     UP -- "HTTPS, pre-signed URL" --> S3[("Clip storage<br/>Amazon S3")]
-    CALL -- "WebRTC" --> LK["LiveKit SFU"]
+    CALL -- "WebRTC" --> KVS["Kinesis Video Streams<br/>WebRTC"]
 ```
 
 ## Engineering highlights

@@ -4,15 +4,14 @@ The device-side control daemon for Porchlight. It decides what the doorbell
 does — chime, alert, record, call — and carries none of the media itself.
 
 The live call is a **separate program** with its own pipeline:
-`porchlight-call` (`call/`, through Amazon KVS) when the server names a KVS
-channel, `webrtc-video.py` (LiveKit) otherwise. This daemon starts it, stops a
-KVS call when told, hears a KVS call's state on a pipe, and learns that it
-stopped — there is no socket between them.
+`porchlight-call` (`call/`), through Amazon KVS, to the channel the server
+names. This daemon starts it, stops it when told, hears its state on a pipe,
+and learns that it stopped — there is no socket between them.
 
-It no longer has a WebSocket of its own either. The call publishes to LiveKit,
-so the script fetches its own short-lived tokens with the device credential and
-negotiates with LiveKit directly. **This daemon's socket is the only one the
-device holds**, and it signs in as `role: "device"`.
+The device's one connection to the server is the bridge's MQTT connection to
+AWS IoT Core. The call gets its AWS credentials from the same IoT certificate
+and talks to KVS directly. Until release-27 a call could also go through
+LiveKit, as `pi/webrtc-video.py`; that is in the git history.
 
 ## Where we are
 
@@ -46,7 +45,7 @@ Each branch feeding the muxer needs a `queue`. Without one the audio chain
 runs in `alsasrc`'s own thread — resample, AAC encode and the push into
 `mp4mux` all happen before it can read the card again — and a quarter of the
 samples were dropped. And the recorder deliberately uses a **200 ms** ALSA
-buffer, not the 40 ms `webrtc-video.py` uses: a call trades buffer for
+buffer, not the 40 ms `porchlight-call` uses: a call trades buffer for
 latency, a recording has no latency requirement at all.
 
 That broken clip still passed every check the daemon makes — exit 0, plausible
@@ -63,34 +62,27 @@ gave it away, which is why the child's output is not redirected.
 | — | LED, button, PIR | **written 2026-09-23 — never run on the Pi** |
 | — | Provisioning, and surviving a network that comes and goes | **written 2026-09-25 — never run on the Pi** |
 
-**The live call (2026-09-22).** `backends.media: "script"` runs
-`webrtc-video.py` as a child process on `StartCall`, watched through a pidfd
-exactly as the recorder and the uploader are. Three things about it are rules
-rather than details, and all three are asserted in
-[`tests/media_test.cpp`](tests/media_test.cpp):
+**The live call (2026-09-22, LiveKit; through KVS since 2026-12-04, and
+only through KVS since release-27).** `backends.media: "script"` runs the call
+as a child process on `StartCall`, watched through a pidfd exactly as the
+recorder and the uploader are. Two things about it are rules rather than
+details, both asserted in [`tests/media_test.cpp`](tests/media_test.cpp) and
+[`tests/call_test.cpp`](tests/call_test.cpp):
 
-- **The interpreter is configurable and the script is not exec'd directly.**
-  The LiveKit SDK is a pip package and `python3-gi` is an apt one, so the call
-  runs under a venv built with `--system-site-packages`. A shebang would find
-  the system python and die on `from livekit import rtc`.
-- **The credential travels as a path, never as a value.** Arguments are
-  world-readable in `/proc`.
+- **No credential on its command line**, as a value or a path. Arguments are
+  world-readable in `/proc`; the call reads this doorbell's IoT key itself.
 - **One process serves every viewer.** A second `viewer-requested` while it is
-  running is nothing to act on: the Pi publishes one stream and LiveKit copies
+  running is nothing to act on: the doorbell sends one stream and AWS copies
   it out.
 
-The call ends by itself — it is the half that can see who is in the room — and
-the process exiting is the only thing this side ever observes. Every viewer it
-was started for gets one `CallEnded` then, because a viewer left in the core's
-set keeps the LED on `live` and holds back every clip upload.
+When the process exits, every viewer it was started for gets one `CallEnded`,
+because a viewer left in the core's set keeps the LED on `live` and holds back
+every clip upload.
 
-**The call through KVS (2026-12-04).** When `viewer-requested` carries `video`,
-`StartCall` runs `media.call_program` (`/usr/bin/porchlight-call`) to that
-channel instead; [`tests/media_test.cpp`](tests/media_test.cpp) has its command
-line and [`tests/call_test.cpp`](tests/call_test.cpp) the rules
-(`KvsCall.*`). It differs from the LiveKit call in the one way that matters:
-its only peer is AWS's storage session, so **it cannot see who is watching and
-never ends by itself**. The core ends it — on the server's `call-end`, or
+`StartCall` runs `media.call_program` (`/usr/bin/porchlight-call`) to the
+channel `viewer-requested` names (`KvsCall.*` in the tests). Its only peer is
+AWS's storage session, so **it cannot see who is watching and never ends by
+itself**. The core ends it — on the server's `call-end`, or
 `Policy::call_keepalive` (150 s) after the last `viewer-requested`, which the
 server repeats every minute while anyone watches. It is handed a pipe as fd 3
 and writes `live <session>` and `down` there; those become `CallStatus`, then
@@ -178,7 +170,7 @@ cmake --build build-asan -j4
 
 **On the Pi, and nowhere else.** Every backend is a real one — GPIO for the
 button, the PIR and the LED, ALSA for the chime, the bridge to the app server,
-GStreamer for clips, `webrtc-video.py` for the call — so the binary is built
+GStreamer for clips, `porchlight-call` for the call — so the binary is built
 only with `-DPORCHLIGHT_GPIO=ON`; without it there is no `porchlightd` at all.
 The keyboard-driven fakes that let it run on a laptop were removed on
 2026-10-01; they are in the git history. The unit tests still run anywhere,
@@ -219,7 +211,7 @@ when the person was at the door.
 Both Python halves live in `/usr/local/lib/porchlight/` — `server-bridge.py`
 for the socket and `upload-clip.py` for the clips, named by `server.bridge_path`
 and `server.uploader_path`. [`pi/provision.sh`](../pi/provision.sh) installs
-both, along with `webrtc-video.py`; by hand it is:
+both; by hand it is:
 
 ```bash
 sudo install -m 0755 pi/server-bridge.py pi/upload-clip.py /usr/local/lib/porchlight/

@@ -22,8 +22,9 @@ connection to AWS IoT Core.** The certificate it was made with says which
 doorbell it is, and IoT Core's policy lets it use that doorbell's own topics and
 nothing else, so there are no roles and no sign-in message. The call has no
 connection to us at all: `porchlight-call` gets AWS credentials from the same
-IoT certificate and talks to Amazon KVS; `webrtc-video.py`, on a doorbell still
-on LiveKit, POSTs for its tokens with the device credential.
+IoT certificate and talks to Amazon KVS. (Until release-27 a doorbell could
+also call through LiveKit with `webrtc-video.py`, which POSTed
+for its tokens with the device credential.)
 
 Before release-24 (2026-12-02) the link was the app server's signaling
 WebSocket, signed in as `role: "device"` with the credential. Release-24 moved
@@ -130,15 +131,14 @@ certificate, or 401 because the credential itself is gone.
 
 ## Connecting for the first time
 
-Three questions, in the order they fail, each isolating a different half. In
-any other order a connection that will not open is indistinguishable from a
+Two questions, in the order they fail, each isolating a different half. In
+the other order a connection that will not open is indistinguishable from a
 credential that is refused:
 
 ```bash
 server-bridge.py --url URL --device-id ID --credential-file F --check
 server-bridge.py --url URL --device-id ID --credential-file F --iot-certificate   # if it has none
 server-bridge.py --url URL --device-id ID --credential-file F --probe
-webrtc-video.py  --url URL --device-id ID --credential-file F --check
 ```
 
 `--check` is one HTTPS request against `/api/devices/<id>/self`: it proves the
@@ -147,14 +147,15 @@ connection the daemon actually depends on, once, as far as the subscription,
 and needs a certificate — `--iot-certificate` asks for one, as the bridge would
 at start. **A network can carry the first and drop the second** — a proxy that
 opens TLS and breaks MQTT's ALPN on port 443 is otherwise diagnosed as "the
-daemon just sits there". The last proves the two LiveKit token endpoints with
-no camera involved.
+daemon just sits there". The call has no question of its own here: its
+channel comes from the server with each request, and
+`porchlight-call --check` with one proves its credentials (`call/README.md`).
 
 **`--probe` takes over a running daemon's connection** — IoT Core allows one
 per doorbell. The bridge is back within seconds.
 
 `pi/provision.sh` runs them at the end of an install and refuses to enable the
-unit until the first two pass.
+unit until both pass.
 
 ## When the link ends
 
@@ -258,10 +259,15 @@ written as a maximum rather than a sequence.
 
 ## Viewer requests
 
-Server to device, unchanged in spirit from today's `request-offer`:
+Server to device. A doorbell whose hello said `kvsCall` gets its calls
+through Amazon KVS WebRTC in Multi-viewer mode, and `viewer-requested` names
+where:
 
 ```json
-{ "type": "viewer-requested", "peer": 7 }
+{ "type": "viewer-requested", "peer": "kvs",
+  "video": { "channel": "porchlight-porch-2", "region": "eu-west-1",
+             "credentialsEndpoint": "<account>.credentials.iot.eu-west-1.amazonaws.com",
+             "roleAlias": "porchlight-doorbell-video" } }
 ```
 
 It arrives on `down/viewer-requested`, and lives thirty seconds: a doorbell
@@ -272,30 +278,12 @@ with: there is no offer here and no SDP anywhere on this link.
 
 It stops any recording — the camera and the sound card go to one process at a
 time, and the recorder has both — and once the recorder has flushed its EOS it
-runs `webrtc-video.py`, which fetches its own LiveKit tokens and joins the
-room. `peer` is never passed on; the script joins a room, not a peer. It is
-kept only so the daemon can tell the core which viewer a `CallEnded` belongs
-to.
+starts the call. A second `viewer-requested` while a call is running starts
+nothing: the doorbell sends one stream whatever the size of the audience.
 
-**Nothing comes back on this link when the call ends.** The script is the
-half that can see who is in the room, so it decides when the call is over and
-exits; the daemon learns that from a pidfd. A second `viewer-requested` while
-a call is running is nothing to act on — the Pi publishes one stream and
-LiveKit copies it out to as many viewers as there are.
-
-### Through Amazon KVS
-
-A doorbell whose hello said `kvsCall` gets its calls through KVS WebRTC in
-Multi-viewer mode, and then `viewer-requested` names where:
-
-```json
-{ "type": "viewer-requested", "peer": "kvs",
-  "video": { "channel": "porchlight-porch-2", "region": "eu-west-1",
-             "credentialsEndpoint": "<account>.credentials.iot.eu-west-1.amazonaws.com",
-             "roleAlias": "porchlight-doorbell-video" } }
-```
-
-All four or the message is ignored. The daemon runs `porchlight-call` to that
+All four parts of `video` or the message is ignored — and so is one with no
+`video` at all, from a server that still thinks the doorbell calls through
+LiveKit, which since release-27 it cannot. The daemon runs `porchlight-call` to that
 channel as this doorbell's thing, with credentials from its IoT certificate
 through the role alias, which reaches `channel/` and `stream/porchlight-<thing>`
 alone. Nothing account-specific is in the image. `peer` names the call, not a

@@ -4,9 +4,8 @@
 #
 ################################################################################
 
-# cp314 because the interpreter is a CPython extension module, unlike
-# python-livekit's FFI library: it loads only into the Python it was built for,
-# and this image's is 3.14. 2.3.0 is the first release checked against it.
+# cp314 because the interpreter is a CPython extension module: it loads only
+# into the Python it was built for, and this image's is 3.14. 2.3.0 is the first release checked against it.
 PYTHON_AI_EDGE_LITERT_VERSION = 2.3.0
 PYTHON_AI_EDGE_LITERT_SOURCE = ai_edge_litert-$(PYTHON_AI_EDGE_LITERT_VERSION)-cp314-cp314-manylinux_2_27_aarch64.whl
 PYTHON_AI_EDGE_LITERT_SITE = https://files.pythonhosted.org/packages/3b/16/49b1997efd47ac188c8eb23473c328ad9e2ddb4dd1f14bb44628074aa169

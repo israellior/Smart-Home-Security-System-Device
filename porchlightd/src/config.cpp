@@ -178,7 +178,6 @@ void validate(const Config& cfg) {
   require_positive("media.height", cfg.media.height);
   require_positive("media.fps", cfg.media.fps);
   require_positive("media.video_bitrate_kbps", cfg.media.video_bitrate_kbps);
-  require_positive("media.idle_timeout_seconds", cfg.media.idle_timeout);
   require_positive("media.reconnect_timeout_seconds", cfg.media.reconnect_timeout);
   require_positive("server.restart_backoff_initial_seconds", cfg.server.restart_backoff_initial);
   if (cfg.server.restart_backoff_max < cfg.server.restart_backoff_initial) {
@@ -186,11 +185,10 @@ void validate(const Config& cfg) {
         "server.restart_backoff_max_seconds: expected at least "
         "server.restart_backoff_initial_seconds");
   }
-  // GStreamer pads I420 rows up to a multiple of four and LiveKit reads the
-  // planes tightly packed. They agree for any width that is a multiple of eight
-  // and can disagree otherwise, and the symptom is a picture sheared
-  // diagonally rather than an error - so it is refused here, where a config
-  // file is being read, rather than discovered by someone watching a door.
+  // porchlight-call takes only even sizes, and GStreamer pads I420 rows up to
+  // a multiple of four, so a width that is a multiple of eight is one whose
+  // rows are never padded anywhere on the way. Refused here, where a config
+  // file is being read, rather than discovered by someone pressing Watch.
   if (cfg.media.width % 8 != 0 || cfg.media.height % 2 != 0) {
     throw ConfigError(
         "media.width: expected a multiple of 8, and media.height an even number, "
@@ -357,15 +355,12 @@ Config load_config(const std::filesystem::path& path) {
   p.ring_face_wait = faces_on ? d.ring_wait : std::chrono::seconds::zero();
 
   const Section media = root.section("media");
-  cfg.media.python = media.string_or("python", cfg.media.python.string());
-  cfg.media.script = media.string_or("script", cfg.media.script.string());
   cfg.media.call_program = media.string_or("call_program", cfg.media.call_program.string());
   cfg.media.video_source = media.one_of("video_source", cfg.media.video_source,
                                         {"camera", "test"});
   cfg.media.width = media.int_or("width", cfg.media.width);
   cfg.media.height = media.int_or("height", cfg.media.height);
   cfg.media.fps = media.int_or("fps", cfg.media.fps);
-  cfg.media.codec = media.one_of("codec", cfg.media.codec, {"h264", "vp8"});
   cfg.media.video_bitrate_kbps =
       media.int_or("video_bitrate_kbps", cfg.media.video_bitrate_kbps);
   cfg.media.focus = media.string_or("focus", cfg.media.focus);
@@ -375,8 +370,6 @@ Config load_config(const std::filesystem::path& path) {
   cfg.media.speaker_device = media.string_or("speaker_device", cfg.media.speaker_device);
   cfg.media.talkback = media.bool_or("talkback", cfg.media.talkback);
   cfg.media.echo_cancel = media.bool_or("echo_cancel", cfg.media.echo_cancel);
-  cfg.media.idle_timeout = media.seconds_or("idle_timeout_seconds", cfg.media.idle_timeout);
-  cfg.media.linger = media.seconds_or("linger_seconds", cfg.media.linger);
   cfg.media.reconnect_timeout =
       media.seconds_or("reconnect_timeout_seconds", cfg.media.reconnect_timeout);
 

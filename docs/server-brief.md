@@ -1,5 +1,10 @@
 # Brief for the app server
 
+> **Historical.** Written before the link moved to MQTT through AWS IoT Core
+> (release-24 and 25) and the call to Amazon KVS (release-27 removed LiveKit
+> from the doorbell). What the doorbell does now is in
+> [porchlightd/docs/protocol.md](../porchlightd/docs/protocol.md).
+
 Copy this into the server repository. It is what the device side already
 expects, written for whoever builds the other end.
 

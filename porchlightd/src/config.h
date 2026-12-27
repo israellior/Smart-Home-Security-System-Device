@@ -56,14 +56,9 @@ struct ServerConfig {
 // even where the fields look the same: a recording has no latency requirement
 // and a call is nothing but one, so the two will keep drifting apart.
 struct MediaConfig {
-  // The venv's interpreter. The LiveKit SDK is a pip package and python3-gi is
-  // an apt one, so this must be a venv built with --system-site-packages or
-  // the script cannot import both halves of what it needs.
-  std::filesystem::path python{"/opt/porchlight/venv/bin/python3"};
-  std::filesystem::path script{"/usr/local/lib/porchlight/webrtc-video.py"};
-  // The call through Amazon KVS (call/ in this repo), run instead of the
-  // script when the server's viewer-requested names a channel. Its being
-  // there is also what the bridge's hello offers the server as kvsCall.
+  // The call through Amazon KVS (call/ in this repo), to the channel the
+  // server's viewer-requested names. Its being there is also what the
+  // bridge's hello offers the server as kvsCall.
   std::filesystem::path call_program{"/usr/bin/porchlight-call"};
 
   std::string video_source{"camera"};  // camera | test
@@ -73,8 +68,7 @@ struct MediaConfig {
   int width{640};
   int height{360};
   int fps{30};
-  std::string codec{"h264"};  // h264 | vp8
-  // A ceiling, not a target: LiveKit lowers it when the link cannot carry it.
+  // Where the call's bitrate starts; porchlight-call moves it with the network.
   int video_bitrate_kbps{1500};
   std::string focus{"continuous"};  // continuous | default | metres
 
@@ -88,15 +82,11 @@ struct MediaConfig {
   // a few centimetres apart.
   bool echo_cancel{true};
 
-  // How long to wait for the first viewer before giving up on a request that
-  // nobody turned up for, and how long to stay published after the last one
-  // leaves so that a reloaded page is not a restart.
-  std::chrono::seconds idle_timeout{30};
-  std::chrono::seconds linger{3};
-  // How long the call keeps trying to rejoin LiveKit before it gives up and
-  // exits. Longer than the daemon's own reconnect budget on purpose: a call is
-  // something a person is watching right now, and one that survives a lift
-  // doors' worth of bad signal is worth more than one that ends tidily.
+  // How long the call keeps trying to rejoin its storage session before it
+  // gives up and exits. Longer than the daemon's own reconnect budget on
+  // purpose: a call is something a person is watching right now, and one that
+  // survives a lift doors' worth of bad signal is worth more than one that
+  // ends tidily.
   std::chrono::seconds reconnect_timeout{60};
 };
 

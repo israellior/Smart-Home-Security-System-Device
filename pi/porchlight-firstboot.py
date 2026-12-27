@@ -57,7 +57,7 @@ EXIT_FAILED = 1
 EXIT_UNMINTED = 2
 
 # Matches the server's own DEVICE_ID_PATTERN. It ends up in a hostname, in
-# URLs, in the LiveKit room name and inside the credential, so it is checked
+# URLs, in the KVS channel name and inside the credential, so it is checked
 # here rather than trusted - a birth certificate is written by a machine, but
 # it is written by a machine somebody wrote.
 DEVICE_ID = re.compile(r"^[a-z0-9][a-z0-9-]{1,31}$")

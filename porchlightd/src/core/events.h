@@ -15,13 +15,12 @@ struct MotionDetected {};
 
 struct ViewerRequested {
   PeerId peer;
-  // Set when the server runs this doorbell's calls through KVS, and said
-  // again every minute while anyone watches; absent, the call is LiveKit's.
-  std::optional<VideoTarget> video = std::nullopt;
+  // Where the call goes. Said again every minute while anyone watches.
+  VideoTarget video{};
 };
 
-// The server's call-end: the last viewer has gone. Only a KVS call is told -
-// the LiveKit script sees the room empty for itself.
+// The server's call-end: the last viewer has gone. porchlight-call cannot see
+// that for itself, so this is how it is told.
 struct CallEndRequested {};
 
 // porchlight-call's state, from its status line, and Ended when it exits.
