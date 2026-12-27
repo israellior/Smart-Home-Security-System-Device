@@ -343,6 +343,12 @@ downloads. Measured first, cut in order of what it cost:
 | Kernel `Image` | 24 MiB | 23 MiB |
 | Python, mostly LiveKit's Rust library and numpy | 84 MiB | 84 MiB: the call needs it |
 
+**From release-27 (2026-12-27, a clean build):** LiveKit is out, and the
+call is `porchlight-call` on KVS. The system slot went from 286 MiB to 261,
+as `df` counts it on porch-2, and Python's packages from 81.5 MiB to 56: now
+mostly numpy (39) and LiteRT (11). LiveKit's library alone was 24 MiB;
+protobuf and aiofiles left with it. The bundle is 123 MiB.
+
 **The kernel** is `linux.config`: Raspberry Pi's `bcm2711_defconfig` cut by
 `make localmodconfig` to `kernel-modules.txt`, the modules the Pi loads.
 `localmodconfig` turns off modules and leaves built-in drivers alone, which is
